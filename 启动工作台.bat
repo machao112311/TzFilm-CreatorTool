@@ -8,10 +8,14 @@ if /i not "%~d0"=="D:" (
 pushd "%~dp0" || goto fail
 set "TEMP=%~dp0runtime\tmp"
 set "TMP=%TEMP%"
+set "TMPDIR=%TEMP%"
+set "SQLITE_TMPDIR=%TEMP%"
 set "PYTHONPYCACHEPREFIX=%~dp0runtime\pycache"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "DY_DASH_PORTABLE=1"
-if not exist "%TEMP%\" mkdir "%TEMP%" || goto fail
+if not exist "%TEMP%\" (
+  mkdir "%TEMP%" || goto fail
+)
 where python.exe >nul 2>nul || goto nopython
 python.exe -IB -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>nul || goto nopython
 python.exe -IB server.py --open --workbench-browser %*

@@ -129,7 +129,7 @@ def numeric_id(value):
 
 class CreatorData:
     def __init__(self, profile):
-        self.profile = Path(profile)
+        self.profile = Path(profile).resolve()
         self.lock = threading.RLock()
         self.process = None
         self.port = None
@@ -142,6 +142,14 @@ class CreatorData:
             downloads.mkdir(parents=True, exist_ok=True)
             prefs.parent.mkdir(parents=True, exist_ok=True)
             prefs.write_text(json.dumps({"download": {"default_directory": str(downloads.resolve())}}), encoding="utf-8")
+
+    def _environment(self):
+        temp, local, roaming = (self.profile / name for name in ("tmp", "appdata-local", "appdata-roaming"))
+        for directory in (temp, local, roaming):
+            directory.mkdir(parents=True, exist_ok=True)
+        return dict(os.environ, TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp),
+                    LOCALAPPDATA=str(local), APPDATA=str(roaming), XDG_CACHE_HOME=str(local),
+                    XDG_CONFIG_HOME=str(roaming))
 
     def _json(self, path, method="GET", parse=True):
         with self.http.open(Request(f"http://127.0.0.1:{self.port}{path}", method=method), timeout=2) as response:
@@ -184,7 +192,7 @@ class CreatorData:
                     "--disable-breakpad", "--disable-component-update", dashboard or HOME]
             self._prepare_downloads()
             self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                            stderr=subprocess.DEVNULL)
+                                            stderr=subprocess.DEVNULL, env=self._environment())
             until = time.monotonic() + 8
             while time.monotonic() < until:
                 try:

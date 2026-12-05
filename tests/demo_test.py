@@ -459,8 +459,8 @@ check(not raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\n") == raw.count(b"\r
       "启动看板.bat：UTF-8 不带 BOM，全部是 CRLF 换行")
 check(lines[0] == "@echo off" and lines[1] == "chcp 65001 >nul" and all(ord(ch) < 128 for ch in lines[0] + lines[1]) and 'pushd "%~dp0"' in lines[:5],
       "头两行是纯英文，先把终端切成 UTF-8，再进到脚本自己所在的文件夹（中文路径、带空格的路径都行）")
-order = [bat.index('py -3 -c "%CHECK%"'), bat.index('python -c "%CHECK%"'), bat.index('python3 -c "%CHECK%"')]
-check(order == sorted(order) and "sys.version_info >= (3, 9)" in bat and "%PY% -I server.py --open %*" in bat and "goto nopython" in bat,
+order = [bat.index('py -3 -IB -c "%CHECK%"'), bat.index('python -IB -c "%CHECK%"'), bat.index('python3 -IB -c "%CHECK%"')]
+check(order == sorted(order) and "sys.version_info >= (3, 9)" in bat and "%PY% -IB server.py --open --workbench-browser %*" in bat and "goto nopython" in bat,
       "依次找 py -3、python、python3（要 3.9 以上），找到就用隔离模式启动 server.py 并打开浏览器")
 tail = bat[bat.index(":nopython"):]
 check("https://www.python.org/downloads/" in tail and "Add python.exe to PATH" in tail and "pause" in tail and "没找到 Python" in tail
@@ -551,7 +551,11 @@ probe = socket.socket()
 probe.bind(("127.0.0.1", 0))
 free = probe.getsockname()[1]
 probe.close()
-env = dict(os.environ, DY_DASH_PORT=str(free), PYTHONIOENCODING="utf-8")
+outside_tmp = os.path.join(wtmp, "system-temp")
+os.makedirs(outside_tmp)
+env = dict(os.environ, DY_DASH_PORT=str(free), PYTHONIOENCODING="utf-8",
+           TEMP=outside_tmp, TMP=outside_tmp, TMPDIR=outside_tmp, SQLITE_TMPDIR=outside_tmp,
+           PYTHONPYCACHEPREFIX=outside_tmp, PYTHONDONTWRITEBYTECODE="0")
 proc = real_popen([sys.executable, "-I", os.path.join(PROJECT, "server.py"), "--demo"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=PROJECT)
 out_lines = []
 threading.Thread(target=lambda: [out_lines.append(server.decode_out(line)) for line in proc.stdout], daemon=True).start()
@@ -568,8 +572,9 @@ try:
     demo_dir = demo_dir.group(1) if demo_dir else ""
     check(code == 200 and code2 == 200 and remote["demo"] is True and remote["me"]["nickname"] == "示例博主" and len(remote["works"]) == 5
           and "演示" in out_text and "虚构" in out_text and os.path.isdir(demo_dir)
-          and os.path.realpath(demo_dir) != REAL_DATA and not os.path.realpath(demo_dir).startswith(os.path.realpath(PROJECT) + os.sep),
-          "启动时在终端里说清楚这是演示数据、数据放在哪个临时文件夹（不在项目里）；网页能打开，数据是那套虚构的")
+          and os.path.dirname(os.path.realpath(demo_dir)) == os.path.realpath(os.path.join(PROJECT, "runtime", "tmp"))
+          and os.path.realpath(demo_dir) != REAL_DATA and not os.listdir(outside_tmp),
+          "演示正常打开；系统 TEMP 指向项目外时，演示数据库仍只写到项目的 runtime/tmp")
 finally:
     proc.terminate()          # 相当于 kill：演示模式接到这个信号会照 Ctrl+C 那样收场（Windows 上是直接结束进程）
     try:

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -88,6 +89,43 @@ class AdapterTests(unittest.TestCase):
             thread.join(2)
             self.assertEqual(result, {"ok": 1})
             self.assertEqual(captured[0]["method"], "Runtime.evaluate")
+
+
+class PortablePathTests(unittest.TestCase):
+    def test_runtime_and_browser_ignore_inherited_temp(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = root / "app"
+            outside = root / "outside"
+            outside.mkdir()
+            keys = ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR", "PYTHONPYCACHEPREFIX", "APPDATA", "LOCALAPPDATA")
+            with patch.dict(os.environ, dict.fromkeys(keys, str(outside))), patch.object(server, "BASE", str(app)), patch.object(tempfile, "tempdir", str(outside)):
+                server.configure_runtime()
+                server_temp = app / "runtime" / "tmp"
+                self.assertEqual(Path(tempfile.gettempdir()), server_temp)
+                for key in keys[:4]:
+                    self.assertEqual(Path(os.environ[key]), server_temp)
+                self.assertEqual(Path(os.environ["PYTHONPYCACHEPREFIX"]), app / "runtime" / "pycache")
+                self.assertEqual(os.environ["PYTHONDONTWRITEBYTECODE"], "1")
+                for demo, expected in ((False, app / "data" / "browser-profile"),
+                                       (True, app / "runtime" / "demo-browser-profile")):
+                    provider = cd.CreatorData(server.browser_profile(demo))
+                    self.assertEqual(provider.profile, expected)
+
+                    def start(args, **kwargs):
+                        for flag, path in (("user-data-dir", expected), ("disk-cache-dir", expected / "cache"),
+                                           ("crash-dumps-dir", expected / "crash")):
+                            self.assertIn(f"--{flag}={path}", args)
+                        for key in ("TEMP", "TMP", "TMPDIR", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
+                            self.assertTrue(expected in Path(kwargs["env"][key]).parents)
+                        (expected / "DevToolsActivePort").write_text("9222\n/devtools/browser/fake\n", encoding="ascii")
+                        return object()
+
+                    with patch.object(cd, "browser_executable", return_value="browser.exe"), patch.object(cd.subprocess, "Popen", side_effect=start), patch.object(provider, "_json", return_value={"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/fake"}):
+                        provider.open("http://127.0.0.1:8790/")
+                    self.assertEqual(provider.port, 9222)
+                self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(Path(server.DB_PATH), Path(server.BASE) / "data" / "dashboard.db")
 
 
 class DatabaseTests(unittest.TestCase):

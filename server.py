@@ -14,6 +14,11 @@
 数据：data/dashboard.db（评论、粉丝曲线等，只存在本机）
 演示：python3 server.py --demo [--open]     用一套虚构数据看效果（默认端口 8791）：不调抖音 CLI、不调 DeepSeek、不碰 data/
 """
+import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import base64
 import bisect
 import http.client
@@ -28,7 +33,6 @@ import signal
 import socket
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -53,6 +57,23 @@ DEMO = False
 IS_WIN = os.name == "nt"
 # Windows 上起子进程时不另弹黑窗口（看板不是从终端启动的时候会弹）。别的系统这个值是 0，等于没传。
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
+
+
+def runtime_path(*parts):
+    return os.path.join(BASE, "runtime", *parts)
+
+
+def configure_runtime():
+    tmp = runtime_path("tmp")
+    os.makedirs(tmp, exist_ok=True)
+    os.environ.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp, SQLITE_TMPDIR=tmp,
+                      PYTHONPYCACHEPREFIX=runtime_path("pycache"), PYTHONDONTWRITEBYTECODE="1",
+                      DY_DASH_PORTABLE="1")
+    tempfile.tempdir = tmp
+
+
+def browser_profile(demo):
+    return runtime_path("demo-browser-profile") if demo else os.path.join(BASE, "data", "browser-profile")
 
 
 def find_cli():
@@ -4420,10 +4441,15 @@ def demo_vc_ai(b):
 
 
 def demo_boot(data_dir=None):
-    """进演示模式：数据目录换成一个新的临时文件夹（绝不用真的 data/），写入虚构数据。返回这个文件夹。"""
+    """进演示模式：在项目 runtime 下创建临时数据库，不碰真的 data/。"""
     global DEMO, DATA_DIR, DB_PATH, CONN
     own = not data_dir
-    path = data_dir or tempfile.mkdtemp(prefix="dy-dash-demo-")
+    if own:
+        tmp = runtime_path("tmp")
+        os.makedirs(tmp, exist_ok=True)
+        path = tempfile.mkdtemp(prefix="dy-dash-demo-", dir=tmp)
+    else:
+        path = data_dir
     if os.path.realpath(path) == os.path.realpath(os.path.join(BASE, "data")):
         raise RuntimeError("演示模式不能用真的 data 目录")
     DEMO, DATA_DIR, DB_PATH = True, path, os.path.join(path, "dashboard.db")
@@ -4583,17 +4609,18 @@ class DashServer(ThreadingHTTPServer):
 
 def main():
     global PORT, CREATOR, CREATOR_ERROR, CREATOR_MODE
+    configure_runtime()
     safe_console()
     want_open, demo = "--open" in sys.argv, "--demo" in sys.argv
     if demo and "DY_DASH_PORT" not in os.environ:
         PORT = DEMO_PORT
     url = f"http://{HOST}:{PORT}/"
-    isolated_browser = "--workbench-browser" in sys.argv
+    isolated_browser = IS_WIN or "--workbench-browser" in sys.argv
     if not demo or isolated_browser:
         sys.path.insert(0, BASE)
         from creator_data import CreatorData, CreatorError
     if not demo:
-        CREATOR = CreatorData(os.path.join(DATA_DIR, "browser-profile"))
+        CREATOR = CreatorData(browser_profile(False))
         CREATOR_ERROR = CreatorError
         CREATOR_MODE = "unavailable"
 
@@ -4601,7 +4628,7 @@ def main():
         if not isolated_browser:
             webbrowser.open(url)
             return
-        browser = CREATOR or CreatorData(os.path.join(BASE, "runtime", "demo-browser-profile"))
+        browser = CREATOR or CreatorData(browser_profile(True))
         try:
             browser.open(url)
         except (CreatorError, OSError, ValueError) as exc:

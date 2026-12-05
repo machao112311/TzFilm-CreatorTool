@@ -19,6 +19,8 @@
 2. 双击 **启动工作台.bat**。它会在独立浏览器窗口打开工作台。应用的数据库、浏览器配置、缓存和临时文件放在 D 盘的项目目录下，不使用你的默认浏览器配置；关闭命令行窗口即停止本机服务。浏览器的独立配置有登录状态，请勿共享整个配置目录。
 3. 点击 **打开创作者中心**，在专用窗口里完成官方登录；回工作台点击 **我已登录，立即同步**。要先离线试用，可以执行 `启动工作台.bat --demo`（虚构数据，不要求登录）。
 
+演示数据库在项目的 `runtime\tmp\dy-dash-demo-*`（正常退出时清理），演示浏览器配置在 `runtime\demo-browser-profile`。正式数据库和浏览器配置分别在 `data\dashboard.db` 和 `data\browser-profile`；浏览器临时文件、磁盘缓存和崩溃目录都在专用配置目录内。启动脚本不使用系统临时目录。
+
 **数据范围：**连接后读取本人作品、作品列表提供的播放/点赞/评论总数，以及账号和粉丝数（趋势从同步起在本地累积）。评论正文读取为实验功能；不可用时请在创作者中心查看。全站搜索、对标评论、详细作品分析与粉丝画像、AI 分身不提供实时数据。回复和发布请在创作者中心手动完成。下面原版功能清单中的旧 CLI 操作不代表 v1 支持范围。
 
 「创作流程」支持保存账号定位、受众和语气，将收藏选题带入 Markdown 草稿，设置内容日历日期，保存手动发布检查清单并导出。本流程借鉴了 [Easel](https://github.com/ZJU-REAL/Easel)（Apache-2.0）的账号画像、内容日历和人工发布设计，未捆绑其代码，见 [NOTICE](NOTICE)。
@@ -168,24 +170,14 @@ curl --fail --location --proto '=https' --proto-redir '=https' \
 sh "$tmp_dir/install.sh"
 ```
 
-Windows，在 PowerShell 里运行：
-
-```powershell
-$installer = Join-Path $env:TEMP "douyin-open-cli-install.ps1"
-Invoke-WebRequest -UseBasicParsing `
-  "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.ps1" `
-  -OutFile $installer
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AddToPath
-```
-
-这一步也可以放到后面：先启动，网页里的首次配置会给出同样的地址和命令。
+Windows v1 无需安装 CLI 即可同步创作者中心和试用演示。需要文字稿时，可使用已有的 CLI；不要为了试用运行会写入系统盘的安装命令。
 
 本工具按这个顺序找抖音 CLI：macOS / Linux 的 `~/.local/bin/`，Windows 的 `%LOCALAPPDATA%\douyin-open-cli\bin\`，最后查 PATH。
 
 ### 4. 启动
 
 - **macOS**：双击「启动看板.command」。第一次如果提示「无法验证开发者」：macOS 14 及更早，右键 → 打开；macOS 15 起，到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。也可以直接用下面的命令启动。
-- **Windows**：双击「启动看板.bat」。Windows 版还没在真机上完整测过，遇到问题请提 Issue，或者先用下面的命令启动。
+- **Windows**：按上面的 v1 步骤从 D 盘双击「启动工作台.bat」。
 - **命令行**（哪个系统都行），在项目文件夹里运行：
 
 ```sh
@@ -204,7 +196,7 @@ Windows 上命令一般是 `python` 或 `py`。不带 `--open` 就不会自动�
 python3 server.py --demo
 ```
 
-演示模式用虚构数据启动，不调抖音，不调 AI，不用装抖音 CLI，也不用登录。然后在浏览器里打开 http://127.0.0.1:8791/ （演示模式默认用 8791，不和真的看板抢端口；加 `--open` 会自己打开浏览器）。数据放在系统的临时文件夹里，关掉就删。
+演示模式用虚构数据启动，不调抖音，不调 AI，不用装抖音 CLI，也不用登录。然后在浏览器里打开 http://127.0.0.1:8791/ （演示模式默认用 8791，不和真的看板抢端口；加 `--open` 会自己打开浏览器）。演示数据库在项目内的 `runtime/tmp/` 下，正常退出时删除。
 
 ## 首次配置
 
