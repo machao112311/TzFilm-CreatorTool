@@ -130,6 +130,8 @@ SEED_LABELS = {}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, ts INTEGER);
 CREATE TABLE IF NOT EXISTS followers (ts INTEGER PRIMARY KEY, count INTEGER);
+CREATE TABLE IF NOT EXISTS creator_followers (account_id TEXT NOT NULL, ts INTEGER NOT NULL,
+                                              count INTEGER NOT NULL, PRIMARY KEY (account_id, ts));
 CREATE TABLE IF NOT EXISTS creator_works (item_id TEXT PRIMARY KEY, title TEXT, plays INTEGER, likes INTEGER,
                                           comments INTEGER);
 CREATE TABLE IF NOT EXISTS workflow_drafts (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, markdown TEXT NOT NULL,
@@ -736,7 +738,8 @@ def creator_account():
     kv_set("auth", {"logged_in": True})
     kv_set("profile", {k: v for k, v in a.items() if k != "id"} | {"ts": now})
     if a["followers"] is not None:
-        x("INSERT OR REPLACE INTO followers(ts, count) VALUES(?, ?)", (now, a["followers"]))
+        x("INSERT OR REPLACE INTO creator_followers(account_id, ts, count) VALUES(?, ?, ?)",
+          (a["id"], now, a["followers"]))
     POLL["followers"].update(ok=a["followers"] is not None, err="" if a["followers"] is not None else "接口未提供粉丝数", done=now)
     POLL["profile"].update(ok=True, err="", done=now)
     CREATOR_MODE = "live"
@@ -955,10 +958,19 @@ def public(c):
 
 
 # ---------------------------------------------------------------- 接口
+def follower_rows():
+    if CREATOR is not None:
+        rows = q("SELECT ts, count FROM creator_followers WHERE account_id=? ORDER BY ts",
+                 (kv_get("creator_account_id"),))
+    else:
+        rows = q("SELECT ts, count FROM followers ORDER BY ts")
+    return [(r["ts"], r["count"]) for r in rows]
+
+
 def follower_series():
     """粉丝曲线：最近 7 天每 10 分钟一个点全留；更早的每小时留一个，免得越攒越大。"""
     now = int(time.time())
-    rows = [(r["ts"], r["count"]) for r in q("SELECT ts, count FROM followers ORDER BY ts")]
+    rows = follower_rows()
     out, last_hour = [], None
     for ts, c in rows:
         if ts >= now - 7 * 86400:
@@ -3562,7 +3574,7 @@ def run_mine(task):
                              f"质疑和吐槽占 {round(sum(s['doubt'] for s in ss) * 100 / n)}%"})
     if len(cmp_rows) == 2:
         blocks.append({"t": "items", "title": "商单和自己选题的评论反馈", "items": cmp_rows, "note": "这几个比例是数出来的；作品太少的时候只能看个大概。"})
-    daily = follower_daily([(r["ts"], r["count"]) for r in q("SELECT ts, count FROM followers ORDER BY ts")])
+    daily = follower_daily(follower_rows())
     if len(daily) < 7:
         growth = f"粉丝数是从看板第一次运行开始记的，现在只攒了 {len(daily)} 天，还看不出涨粉和发片的关系。攒够一两周再看。"
     else:

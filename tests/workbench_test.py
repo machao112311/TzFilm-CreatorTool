@@ -153,6 +153,7 @@ class DatabaseTests(unittest.TestCase):
                 return {"comments": [{"cid": "987", "text": "观众评论", "user": {"nickname": "观众"}}],
                         "total": 1, "cursor": cursor, "has_more": False}
 
+        server.x("INSERT INTO followers VALUES(?, ?)", (1, 1000))
         with patch.object(server, "CREATOR", Fake()), patch.object(server, "run_cli", side_effect=AssertionError("Unexpected CLI")):
             self.assertEqual(server.task_auth(), (True, ""))
             self.assertEqual(server.task_works(), (True, ""))
@@ -160,6 +161,9 @@ class DatabaseTests(unittest.TestCase):
             state = server.api_state({})
             self.assertEqual(state["creator"]["mode"], "live")
             self.assertEqual(state["followers"]["current"], 25)
+            server.x("INSERT INTO creator_followers VALUES(?, ?, ?)", ("other-account", state["now"], 2000))
+            self.assertEqual([n for _, n in server.follower_rows()], [25])
+            self.assertEqual([n for _, n in server.api_state({})["followers"]["series"]], [25])
             self.assertEqual(state["works"][0]["label"], "第一条")
             self.assertEqual(state["works"][0]["plays"], 90)
             self.assertEqual(state["works"][0]["creator_comments"], 5)
