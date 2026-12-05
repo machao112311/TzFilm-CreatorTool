@@ -127,16 +127,19 @@ COMMENT_CAP = 400     # 每条作品最多拉多少条一级评论
 # CLI 拿不到自己作品的标题，作品名都由用户在网页上起（存在本机数据库里），代码里不预填任何人的作品
 SEED_LABELS = {}
 
-SCHEMA = """
+WORKFLOW_DRAFTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS workflow_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL,
+                                            markdown TEXT NOT NULL, planned_on TEXT NOT NULL,
+                                            checklist INTEGER NOT NULL, updated INTEGER NOT NULL);
+"""
+
+SCHEMA = WORKFLOW_DRAFTS_SCHEMA + """
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, ts INTEGER);
 CREATE TABLE IF NOT EXISTS followers (ts INTEGER PRIMARY KEY, count INTEGER);
 CREATE TABLE IF NOT EXISTS creator_followers (account_id TEXT NOT NULL, ts INTEGER NOT NULL,
                                               count INTEGER NOT NULL, PRIMARY KEY (account_id, ts));
 CREATE TABLE IF NOT EXISTS creator_works (item_id TEXT PRIMARY KEY, title TEXT, plays INTEGER, likes INTEGER,
                                           comments INTEGER);
-CREATE TABLE IF NOT EXISTS workflow_drafts (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, markdown TEXT NOT NULL,
-                                            planned_on TEXT NOT NULL, checklist INTEGER NOT NULL,
-                                            updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS works (item_id TEXT PRIMARY KEY, created INTEGER, label TEXT, first_comment INTEGER,
     total INTEGER, polled INTEGER, seen INTEGER DEFAULT 0, ord INTEGER DEFAULT 999);
 CREATE TABLE IF NOT EXISTS comment_totals (item_id TEXT, ts INTEGER, total INTEGER, PRIMARY KEY (item_id, ts));
@@ -387,6 +390,7 @@ def db_init():
     with _dblock:
         CONN.execute("PRAGMA journal_mode=WAL")
         CONN.executescript(SCHEMA)
+        migrate_workflow_drafts()
         for table, col, ctype in ADD_COLUMNS:
             if col not in {r["name"] for r in CONN.execute(f"PRAGMA table_info({table})")}:
                 CONN.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ctype}")
@@ -403,6 +407,17 @@ def db_init():
         os.chmod(DB_PATH, 0o600)  # 评论等数据只给自己读
     except OSError:
         pass
+
+
+def migrate_workflow_drafts():
+    with CONN:
+        CONN.execute("BEGIN IMMEDIATE")
+        sql = CONN.execute("SELECT sql FROM sqlite_master WHERE name='workflow_drafts'").fetchone()["sql"]
+        if "AUTOINCREMENT" not in sql.upper():
+            CONN.execute("ALTER TABLE workflow_drafts RENAME TO workflow_drafts_legacy")
+            CONN.execute(WORKFLOW_DRAFTS_SCHEMA)
+            CONN.execute("INSERT INTO workflow_drafts SELECT * FROM workflow_drafts_legacy")
+            CONN.execute("DROP TABLE workflow_drafts_legacy")
 
 
 def win_private_dir(path):

@@ -201,6 +201,18 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(server.api_workflow_draft({"id": draft_id, "topic": "改", "planned_on": "2027-02-30"})[0], 400)
         server.api_workflow_draft({"id": draft_id, "remove": True})
         self.assertEqual(server.api_workflow_export({"id": str(draft_id)})[0], 404)
+        self.assertGreater(server.api_workflow_draft({"topic": "另一条"})["id"], draft_id)
+
+    def test_workflow_id_migration_preserves_existing_drafts(self):
+        server.x("DROP TABLE workflow_drafts")
+        server.x(server.WORKFLOW_DRAFTS_SCHEMA.replace(" AUTOINCREMENT", ""))
+        server.x("INSERT INTO workflow_drafts VALUES(?, ?, ?, ?, ?, ?)", (7, "原草稿", "正文", "2030-01-01", 3, 1))
+        server.CONN.close()
+        server.db_init()
+        self.addCleanup(server.CONN.close)
+        self.assertEqual(server.api_workflow({})["drafts"][0]["topic"], "原草稿")
+        server.api_workflow_draft({"id": 7, "remove": True})
+        self.assertGreater(server.api_workflow_draft({"topic": "新草稿"})["id"], 7)
 
 
 if __name__ == "__main__":
