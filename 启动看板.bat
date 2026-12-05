@@ -30,13 +30,10 @@ rem 想先看虚构的演示数据：在命令行里运行「启动看板.bat --
 rem 注意：上面头两行必须是纯英文。这个文件是 UTF-8 编码，系统要等 chcp 65001 那一行执行完，才认得后面的中文。
 
 set "PY="
-set "CHECK=import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"
-py -3 -IB -c "%CHECK%" >nul 2>nul && set "PY=py -3"
-if not defined PY python -IB -c "%CHECK%" >nul 2>nul && set "PY=python"
-if not defined PY python3 -IB -c "%CHECK%" >nul 2>nul && set "PY=python3"
+for /f "delims=" %%I in ('cscript.exe //nologo "%~dp0start-workbench-hidden.vbs" --find-console') do set "PY=%%I"
 if not defined PY goto nopython
 
-%PY% -IB server.py --open --workbench-browser %*
+"%PY%" -IB server.py --open --workbench-browser %*
 if not errorlevel 1 goto done
 echo.
 echo 看板没有正常启动，上面是出错信息。
@@ -50,7 +47,7 @@ echo 没找到 Python 3.9 或更新的版本，看板启动不了。
 echo.
 echo 怎么装：
 echo   1. 打开 https://www.python.org/downloads/ ，下载 Windows 版安装包。
-echo   2. 将 Python 放到 D: 盘，将 Python 目录加入 PATH（Add python.exe to PATH）。
+echo   2. 如果已装 Python，可将其目录加入 PATH（Add python.exe to PATH）。
 echo   3. 装好以后，重新双击「启动看板.bat」。
 echo.
 echo 按任意键关掉这个窗口。

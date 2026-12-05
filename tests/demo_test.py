@@ -460,9 +460,9 @@ check(not raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\n") == raw.count(b"\r
       "启动看板.bat：UTF-8 不带 BOM，全部是 CRLF 换行")
 check(lines[0] == "@echo off" and lines[1] == "chcp 65001 >nul" and all(ord(ch) < 128 for ch in lines[0] + lines[1]) and 'pushd "%~dp0"' in lines[:5],
       "头两行是纯英文，先把终端切成 UTF-8，再进到脚本自己所在的文件夹（中文路径、带空格的路径都行）")
-order = [bat.index('py -3 -IB -c "%CHECK%"'), bat.index('python -IB -c "%CHECK%"'), bat.index('python3 -IB -c "%CHECK%"')]
-check(order == sorted(order) and "sys.version_info >= (3, 9)" in bat and "%PY% -IB server.py --open --workbench-browser %*" in bat and "goto nopython" in bat,
-      "依次找 py -3、python、python3（要 3.9 以上），找到就用隔离模式启动 server.py 并打开浏览器")
+finder = 'cscript.exe //nologo "%~dp0start-workbench-hidden.vbs" --find-console'
+check(finder in bat and '"%PY%" -IB server.py --open --workbench-browser %*' in bat and "goto nopython" in bat,
+      "使用共享 Python 探测脚本；找到后用隔离模式启动 server.py 并打开浏览器")
 tail = bat[bat.index(":nopython"):]
 check("https://www.python.org/downloads/" in tail and "Add python.exe to PATH" in tail and "pause" in tail and "没找到 Python" in tail
       and "pause" in bat[:bat.index(":nopython")] and not re.search(r"(?im)^\s*(del|rd|rmdir|erase|format|reg|powershell|curl|start)\b", bat),
@@ -566,6 +566,7 @@ with open(os.path.join(PROJECT, "启动工作台.bat"), "rb") as f:
     alias = f.read()
 check(all(s.isascii() and s.count(b"\n") == s.count(b"\r\n") for s in (starter, alias))
       and b'call "%~dp0start-workbench.bat" %*' in alias and b'"%~dp0server.py" --open %*' in starter
+      and finder.encode("ascii") in starter and b'"%PY%" -IB' in starter
       and b"--help" not in starter and b"pause" in starter and b'%~dp0runtime\\tmp' in starter,
       "中英文启动脚本共用 ASCII 入口，使用项目内临时目录，直接启动并在异常退出时保留错误")
 hidden = Path(PROJECT, "start-workbench-hidden.vbs").read_text(encoding="ascii")
@@ -577,7 +578,15 @@ check("pythonw.exe" in hidden and "--background" in hidden and "--open" not in h
       and f'reg.exe add "{run_key}" /v "machao-CreatorTool"' in install
       and "%~dp0start-workbench-hidden.vbs" in install
       and f'reg.exe delete "{run_key}" /v "machao-CreatorTool"' in uninstall,
-      "静默启动使用 D 盘的 pythonw，安装和移除脚本只管理当前用户的自启项")
+      "静默启动使用 pythonw，安装和移除脚本只管理当前用户的自启项")
+discovery = hidden[hidden.index("Function FindPython"):hidden.index("Function FromPyLauncher")]
+check(discovery.index('Split(env("PATH")') < discovery.index("FromPyLauncher(") < discovery.index("FromRegistry(")
+      and '"D:"' not in discovery and r'"\WindowsApps\"' in hidden and "sys.version_info >= (3, 9)" in hidden
+      and " -3 -IBS -c " in hidden and "sys.executable" in hidden
+      and 'fso.BuildPath(env("TEMP"), fso.GetTempName)' in hidden
+      and "Array(&H80000001, &H80000002)" in discovery and r'"Software\Python\PythonCore"' in discovery
+      and '"WindowedExecutablePath"' in hidden and '"ExecutablePath"' in hidden and '"\InstallPath"' in hidden,
+      "PATH 支持现有 C 盘解释器并跳过商店占位程序，随后查 py -3 和用户/全机 PythonCore 注册表")
 probe = socket.socket()
 probe.bind(("127.0.0.1", 0))
 free = probe.getsockname()[1]

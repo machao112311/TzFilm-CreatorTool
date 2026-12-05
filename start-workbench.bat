@@ -14,10 +14,12 @@ set "PYTHONPYCACHEPREFIX=%~dp0runtime\pycache"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "DY_DASH_PORTABLE=1"
 if not exist "%TEMP%\" mkdir "%TEMP%" || goto directory_error
-where.exe python.exe >nul 2>nul || goto nopython
+set "PY="
+for /f "delims=" %%I in ('cscript.exe //nologo "%~dp0start-workbench-hidden.vbs" --find-console') do set "PY=%%I"
+if not defined PY goto nopython
 echo Starting machao-CreatorTool. Keep this window open.
 echo The server will print the dashboard address when it is ready.
-python.exe -IB -u "%~dp0server.py" --open %*
+"%PY%" -IB -u "%~dp0server.py" --open %*
 set "RESULT=%ERRORLEVEL%"
 popd
 if "%RESULT%"=="0" (
@@ -33,7 +35,7 @@ echo Could not open the workbench folder or create runtime\tmp.
 goto fail
 
 :nopython
-echo Python was not found. Add Python 3.9 or newer from the D: drive to PATH.
+echo Python 3.9 or newer was not found via PATH, py -3, or PythonCore registry.
 :fail
 pause
 exit /b 1
