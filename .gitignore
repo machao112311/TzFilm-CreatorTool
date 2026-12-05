@@ -1,5 +1,6 @@
 # 本机数据：评论、粉丝曲线、报告、DeepSeek 的 key。绝对不能进仓库
 data/
+runtime/
 
 # 万一数据库、key 文件被放到了 data/ 外面，也一样不收
 *.db

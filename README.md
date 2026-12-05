@@ -1,4 +1,4 @@
-# 抖音工作台
+# machao-CreatorTool
 
 跑在自己电脑上的抖音创作者工具：一块可以常开的实时看板，后面跟着回评论、找选题、看懂自己观众的一套页面。
 
@@ -6,16 +6,32 @@
 - **找选题**：看一个赛道最近都在讲什么、哪里挤哪里空；拆一条对标视频和它的评论区；把看中的视频存进选题库。
 - **看自己**：观众是些什么人、反复在问什么（带回复草稿）、粉丝走势。
 
-数据通过抖音开放平台发布的命令行工具 `douyin-open-cli`（下面叫「抖音 CLI」）、用你自己的账号获取。AI 归纳用 DeepSeek，可选，用你自己的 key。数据只存在你的电脑上，服务只监听 `127.0.0.1`，别的设备访问不到。
+本人数据通过你登录的抖音创作者中心读取，原来的 `douyin-open-cli` 仅供可选的文字稿查询。AI 归纳用 DeepSeek，可选，用你自己的 key。数据保存在本机，服务只监听 `127.0.0.1`。
 
 本工具为第三方开源工具，非抖音官方产品。
 
-- 仓库：https://github.com/TradingAi666/TzFilm-CreatorTool
+- 仓库：https://github.com/machao112311/TzFilm-CreatorTool
+- 上游项目：https://github.com/TradingAi666/TzFilm-CreatorTool
 - 许可证：AGPL-3.0（见文末「许可证」）
+
+## Windows：启动工作台 v1
+
+1. PowerShell 中运行 `Set-Location 'D:\Devin-work\machao-CreatorTool'`（如果旧文件夹仍叫 `TzFilm-CreatorTool`，继续使用旧路径）。合并发布后运行 `git pull --ff-only` 更新，或使用交付的项目文件更新代码（保留原有 `data`）。需要已安装的 Ego Lite、Edge 或 Chrome，以及 Python 3.9 或更新版本。启动器不安装软件；可以直接用 C: 或其他盘上已有的 Python。启动器依次检查 PATH（跳过 WindowsApps 商店占位程序）、`py -3` 和当前用户/全机的 PythonCore 注册表项；应用的临时文件仍放在 D: 的项目目录中。
+2. 一次性运行 **install-autostart.bat**：现在静默启动服务，并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，以后登录 Windows 时启动，不打开浏览器或命令行窗口。静默模式使用找到的 `pythonw.exe`。也可双击 **start-workbench-hidden.vbs** 手动静默启动；已有服务监听 8790 时不会再启动第二个实例。**uninstall-autostart.bat** 可取消下次登录时自启，不会停止已运行的服务。应用文件在 D:；Run 项由 Windows 存在当前用户的注册表中。
+3. 用日常浏览器打开 `http://127.0.0.1:8790/`。首次使用：打开浏览器扩展页面 → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择 `D:\Devin-work\machao-CreatorTool\extension`。点击 **连接创作者中心** 会在同一浏览器中新开标签，沿用已有登录。扩展只向本机工作台发送识别后的数据，不读取 Cookie 或认证请求头；浏览器仍按自身设置管理扩展和配置。
+4. 点 **诊断** 查看心跳、账号、作品和实验评论。如果提示未识别账号，请在同一创作者中心标签打开首页，再查看作品管理。刚安装扩展或重启服务后请刷新该标签。需要反馈时发 `runtime\logs\creator-diagnostics.json`（不含 Cookie、网址参数、账号资料或评论内容）；启动问题见 `runtime\logs\server-background.log` 或 `runtime\logs\server-fatal.log`。离线试用可执行 `启动工作台.bat --demo`。
+
+**备用方式：**诊断里可选择 **用专用窗口同步**。专用窗口优先检测 Ego Lite，其次 Edge 或 Chrome；也可通过「设置 → 浏览器路径」或 `DY_DASH_BROWSER_PATH` 指定。它用项目内的独立配置，需单独登录。
+
+演示数据库在项目的 `runtime\tmp\dy-dash-demo-*`（正常退出时清理），演示浏览器配置在 `runtime\demo-browser-profile`。正式数据库和浏览器配置分别在 `data\dashboard.db` 和 `data\browser-profile`；浏览器临时文件、磁盘缓存和崩溃目录都在专用配置目录内。启动脚本不使用系统临时目录。
+
+**数据范围：**优先读取创作者主页、作品管理页和数据页面自己加载的数据。支持账号、粉丝趋势和至多 20 条近期作品；页面作品卡片须有可识别的作品编号。评论正文读取仍是实验功能；可在创作者中心查看作品评论，再回工作台点「诊断」。全站搜索、对标评论、详细作品分析与粉丝画像、AI 分身不提供实时数据。回复和发布请在创作者中心手动完成。下面原版功能清单中的旧 CLI 操作不代表 v1 支持范围。
+
+「创作流程」支持保存账号定位、受众和语气，将收藏选题带入 Markdown 草稿，设置内容日历日期，保存手动发布检查清单并导出。本流程借鉴了 [Easel](https://github.com/ZJU-REAL/Easel)（Apache-2.0）的账号画像、内容日历和人工发布设计，未捆绑其代码，见 [NOTICE](NOTICE)。
 
 ## 功能
 
-一共九个页面，顶栏分成三组。顺序就是数字键 `1`–`9` 的顺序。
+原有九个页面的顺序对应数字键 `1`–`9`；新增的「创作流程」位于「创作」分组。
 
 **每天**
 
@@ -139,7 +155,7 @@ DeepSeek 调价后要改 `server.py` 里的 `AI_PRICES`；不认识的模型只�
 在仓库页面点「Code → Download ZIP」解压，或者：
 
 ```sh
-git clone https://github.com/TradingAi666/TzFilm-CreatorTool.git
+git clone https://github.com/machao112311/TzFilm-CreatorTool.git
 ```
 
 ### 3. 装抖音 CLI
@@ -158,24 +174,14 @@ curl --fail --location --proto '=https' --proto-redir '=https' \
 sh "$tmp_dir/install.sh"
 ```
 
-Windows，在 PowerShell 里运行：
-
-```powershell
-$installer = Join-Path $env:TEMP "douyin-open-cli-install.ps1"
-Invoke-WebRequest -UseBasicParsing `
-  "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.ps1" `
-  -OutFile $installer
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AddToPath
-```
-
-这一步也可以放到后面：先启动，网页里的首次配置会给出同样的地址和命令。
+Windows v1 无需安装 CLI 即可同步创作者中心和试用演示。需要文字稿时，可使用已有的 CLI；不要为了试用运行会写入系统盘的安装命令。
 
 本工具按这个顺序找抖音 CLI：macOS / Linux 的 `~/.local/bin/`，Windows 的 `%LOCALAPPDATA%\douyin-open-cli\bin\`，最后查 PATH。
 
 ### 4. 启动
 
 - **macOS**：双击「启动看板.command」。第一次如果提示「无法验证开发者」：macOS 14 及更早，右键 → 打开；macOS 15 起，到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。也可以直接用下面的命令启动。
-- **Windows**：双击「启动看板.bat」。Windows 版还没在真机上完整测过，遇到问题请提 Issue，或者先用下面的命令启动。
+- **Windows**：按上面的 v1 步骤从 D 盘双击「启动工作台.bat」。
 - **命令行**（哪个系统都行），在项目文件夹里运行：
 
 ```sh
@@ -194,7 +200,7 @@ Windows 上命令一般是 `python` 或 `py`。不带 `--open` 就不会自动�
 python3 server.py --demo
 ```
 
-演示模式用虚构数据启动，不调抖音，不调 AI，不用装抖音 CLI，也不用登录。然后在浏览器里打开 http://127.0.0.1:8791/ （演示模式默认用 8791，不和真的看板抢端口；加 `--open` 会自己打开浏览器）。数据放在系统的临时文件夹里，关掉就删。
+演示模式用虚构数据启动，不调抖音，不调 AI，不用装抖音 CLI，也不用登录。然后在浏览器里打开 http://127.0.0.1:8791/ （演示模式默认用 8791，不和真的看板抢端口；加 `--open` 会自己打开浏览器）。演示数据库在项目内的 `runtime/tmp/` 下，正常退出时删除。
 
 ## 首次配置
 
@@ -366,6 +372,7 @@ data/                   运行后才有：你的数据和 key，不进仓库
 
 - **改完先跑离线测试**：`python3 -I tests/offline_test.py .`（假的抖音 CLI、假的 DeepSeek、临时数据库，不连网，不碰真数据）。
 - 改了演示模式或后端，再跑 `python3 -I tests/demo_test.py .`（同样不连网、不碰真数据）。
+- 工作台和浏览器数据接口的离线测试：`python3 -I tests/workbench_test.py`。
 - 改了 `server.py` 要重启看板；`static/` 里的文件改完刷新页面就行。
 - 常改的设置在 `server.py` 开头：`INTERVALS`（自动刷新间隔）、`RECENT_WORKS`、`COMMENT_CAP`、`PORT`。评论区分析的通用主题在 `VC_TOPICS`；自己评论区的主题在网页上改。
 - 动效和 3D 是纯 CSS 3D，没有 WebGL，不联网。两个脚本万一没载上，页面照常能用，只是没有 3D 和动效。

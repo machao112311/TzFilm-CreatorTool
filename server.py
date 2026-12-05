@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抖音自媒体工作台 · 本地服务（只监听本机 127.0.0.1）
+"""machao-CreatorTool · 本地服务（只监听本机 127.0.0.1）
 
 数据全部通过抖音开放平台发布的 CLI douyin-open-cli 获取（本工具是第三方工具，不是抖音的产品）。
 - 后台定时拉：登录状态、账号资料、粉丝数、作品列表、最近几条作品的评论、自己发过的回复、AI 分身状态
@@ -14,6 +14,21 @@
 数据：data/dashboard.db（评论、粉丝曲线等，只存在本机）
 演示：python3 server.py --demo [--open]     用一套虚构数据看效果（默认端口 8791）：不调抖音 CLI、不调 DeepSeek、不碰 data/
 """
+import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print("Usage: python server.py [--open] [--demo] [--workbench-browser] [--background]")
+        print("  --open               Open the local dashboard in a browser")
+        print("  --demo               Use offline demo data (default port: 8791)")
+        print("  --workbench-browser  Use the dedicated Chromium profile")
+        print("  --background        Log to runtime/logs/server-background.log")
+        print("Live port: 8790 (override with DY_DASH_PORT).")
+        sys.exit(0)
+    if sys.version_info < (3, 9):
+        sys.exit("machao-CreatorTool requires Python 3.9 or newer.")
+
 import base64
 import bisect
 import http.client
@@ -28,7 +43,6 @@ import signal
 import socket
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -37,11 +51,12 @@ import urllib.error
 import urllib.request
 import webbrowser
 from collections import Counter, defaultdict
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
-PORT = int(os.environ.get("DY_DASH_PORT", "8790"))
+PORT = 8790
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DATA_DIR = os.path.join(BASE, "data")
@@ -52,6 +67,23 @@ DEMO = False
 IS_WIN = os.name == "nt"
 # Windows 上起子进程时不另弹黑窗口（看板不是从终端启动的时候会弹）。别的系统这个值是 0，等于没传。
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
+
+
+def runtime_path(*parts):
+    return os.path.join(BASE, "runtime", *parts)
+
+
+def configure_runtime():
+    tmp = runtime_path("tmp")
+    os.makedirs(tmp, exist_ok=True)
+    os.environ.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp, SQLITE_TMPDIR=tmp,
+                      PYTHONPYCACHEPREFIX=runtime_path("pycache"), PYTHONDONTWRITEBYTECODE="1",
+                      DY_DASH_PORTABLE="1")
+    tempfile.tempdir = tmp
+
+
+def browser_profile(demo):
+    return runtime_path("demo-browser-profile") if demo else os.path.join(BASE, "data", "browser-profile")
 
 
 def find_cli():
@@ -69,6 +101,10 @@ def find_cli():
 
 
 CLI = find_cli()
+CREATOR = None
+CREATOR_ERROR = None
+CREATOR_MODE = None
+CREATOR_EXTENSION = None
 # CLI 只能从抖音公布的官方渠道装：这里只给出官方安装指南的地址和指南里的原样命令，本工具不附带、不托管任何安装文件。
 CLI_GUIDE = "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md"
 CLI_INSTALL = {
@@ -102,9 +138,19 @@ COMMENT_CAP = 400     # 每条作品最多拉多少条一级评论
 # CLI 拿不到自己作品的标题，作品名都由用户在网页上起（存在本机数据库里），代码里不预填任何人的作品
 SEED_LABELS = {}
 
-SCHEMA = """
+WORKFLOW_DRAFTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS workflow_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL,
+                                            markdown TEXT NOT NULL, planned_on TEXT NOT NULL,
+                                            checklist INTEGER NOT NULL, updated INTEGER NOT NULL);
+"""
+
+SCHEMA = WORKFLOW_DRAFTS_SCHEMA + """
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, ts INTEGER);
 CREATE TABLE IF NOT EXISTS followers (ts INTEGER PRIMARY KEY, count INTEGER);
+CREATE TABLE IF NOT EXISTS creator_followers (account_id TEXT NOT NULL, ts INTEGER NOT NULL,
+                                              count INTEGER NOT NULL, PRIMARY KEY (account_id, ts));
+CREATE TABLE IF NOT EXISTS creator_works (item_id TEXT PRIMARY KEY, title TEXT, plays INTEGER, likes INTEGER,
+                                          comments INTEGER);
 CREATE TABLE IF NOT EXISTS works (item_id TEXT PRIMARY KEY, created INTEGER, label TEXT, first_comment INTEGER,
     total INTEGER, polled INTEGER, seen INTEGER DEFAULT 0, ord INTEGER DEFAULT 999);
 CREATE TABLE IF NOT EXISTS comment_totals (item_id TEXT, ts INTEGER, total INTEGER, PRIMARY KEY (item_id, ts));
@@ -205,7 +251,7 @@ class Gate:
             self.busy = True
             self.current = " ".join(a for a in args[:2] if not a.startswith("-"))
         try:
-            d = run_cli(args, timeout)
+            d = creator_command(args, timeout) if CREATOR is not None else run_cli(args, timeout)
         finally:
             with self.cv:
                 self.busy = False
@@ -237,6 +283,20 @@ def parse_json(out):
     return None
 
 
+def cli_environment():
+    env = dict(os.environ)
+    if env.get("DY_DASH_PORTABLE") == "1":
+        home = os.path.join(DATA_DIR, "cli-home")
+        local = os.path.join(home, "Local")
+        roaming = os.path.join(home, "Roaming")
+        for path in (local, roaming):
+            os.makedirs(path, exist_ok=True)
+        drive, homepath = os.path.splitdrive(home)
+        env.update(HOME=home, USERPROFILE=home, LOCALAPPDATA=local, APPDATA=roaming,
+                   HOMEDRIVE=drive, HOMEPATH=homepath, XDG_CONFIG_HOME=roaming, XDG_CACHE_HOME=local)
+    return env
+
+
 def run_cli(args, timeout):
     global CLI
     if DEMO:   # 最后一道闸：演示模式下哪怕有地方漏了，也绝不会真的去跑 CLI
@@ -245,7 +305,7 @@ def run_cli(args, timeout):
     if not os.path.isfile(CLI):   # 可能是看板开着的时候才装好的，再找一遍
         CLI = find_cli()
     try:
-        p = subprocess.run([CLI] + args, capture_output=True, timeout=timeout, env=dict(os.environ),
+        p = subprocess.run([CLI] + args, capture_output=True, timeout=timeout, env=cli_environment(),
                            stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": {"code": "LOCAL_TIMEOUT", "message": f"命令超过 {timeout} 秒没返回"}}
@@ -260,6 +320,8 @@ def run_cli(args, timeout):
         d = {"ok": False, "error": {"code": "NO_JSON", "message": tail or "命令没有输出"}}
     d["_secs"] = round(time.time() - t0, 1)
     err = d.get("error") or {}
+    if CREATOR is not None:
+        return d
     if str(err.get("code") or "") == "AUTH_REQUIRED":
         STATE["auth_needed"] = True
         STATE["auth_error"] = err.get("message") or "需要重新扫码登录"
@@ -339,6 +401,7 @@ def db_init():
     with _dblock:
         CONN.execute("PRAGMA journal_mode=WAL")
         CONN.executescript(SCHEMA)
+        migrate_workflow_drafts()
         for table, col, ctype in ADD_COLUMNS:
             if col not in {r["name"] for r in CONN.execute(f"PRAGMA table_info({table})")}:
                 CONN.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ctype}")
@@ -355,6 +418,17 @@ def db_init():
         os.chmod(DB_PATH, 0o600)  # 评论等数据只给自己读
     except OSError:
         pass
+
+
+def migrate_workflow_drafts():
+    with CONN:
+        CONN.execute("BEGIN IMMEDIATE")
+        sql = CONN.execute("SELECT sql FROM sqlite_master WHERE name='workflow_drafts'").fetchone()["sql"]
+        if "AUTOINCREMENT" not in sql.upper():
+            CONN.execute("ALTER TABLE workflow_drafts RENAME TO workflow_drafts_legacy")
+            CONN.execute(WORKFLOW_DRAFTS_SCHEMA)
+            CONN.execute("INSERT INTO workflow_drafts SELECT * FROM workflow_drafts_legacy")
+            CONN.execute("DROP TABLE workflow_drafts_legacy")
 
 
 def win_private_dir(path):
@@ -464,7 +538,7 @@ def load_cli_version():
         return
     try:
         p = subprocess.run([CLI, "--version"], capture_output=True, timeout=15, stdin=subprocess.DEVNULL,
-                           creationflags=NO_WINDOW)
+                           creationflags=NO_WINDOW, env=cli_environment())
         m = re.search(r"\d+\.\d+\.\d+[\w.\-]*", decode_out(p.stdout) or decode_out(p.stderr))
         SYS["cli_version"] = m.group(0) if m else ""
     except Exception:  # noqa: BLE001
@@ -480,6 +554,8 @@ WAKE = threading.Event()
 
 
 def task_auth():
+    if CREATOR is not None:
+        return creator_account()
     d = GATE.run(["auth", "status"])
     if not d.get("ok"):
         return False, err_text(d)
@@ -517,6 +593,8 @@ def task_followers():
 
 
 def task_works():
+    if CREATOR is not None:
+        return creator_works()
     d = GATE.run(["video", "list", "--count", "20"])
     if not biz_ok(d):
         return False, err_text(d)
@@ -530,7 +608,8 @@ def task_works():
 
 
 def recent_items():
-    return [r["item_id"] for r in q("SELECT item_id FROM works ORDER BY ord ASC, created DESC LIMIT ?", (RECENT_WORKS,))]
+    return [r["item_id"] for r in q("""SELECT item_id FROM works WHERE (? OR ord<999)
+                                     ORDER BY ord ASC, created DESC LIMIT ?""", (CREATOR is None, RECENT_WORKS))]
 
 
 def store_page(iid, cs, me, now):
@@ -668,6 +747,79 @@ TASKS = {"auth": task_auth, "profile": task_profile, "followers": task_followers
          "comments": task_comments, "myreplies": task_myreplies, "avatar": task_avatar}
 
 
+def creator_account():
+    global CREATOR_MODE
+    try:
+        a = CREATOR.account()
+        return save_creator_account(a)
+    except CREATOR_ERROR as exc:
+        CREATOR_MODE = "unavailable"
+        STATE.update(auth_needed=exc.code == "AUTH_REQUIRED", auth_error=str(exc))
+        kv_set("auth", {"logged_in": False})
+        return False, str(exc)
+
+
+def save_creator_account(a):
+    global CREATOR_MODE
+    old = kv_get("creator_account_id")
+    if old and old != a["id"]:
+        raise CREATOR_ERROR("AUTH_REQUIRED", "请登录原来的创作者账号；不要将两个账号的数据混在一起")
+    now = int(time.time())
+    kv_set("creator_account_id", a["id"])
+    kv_set("auth", {"logged_in": True})
+    kv_set("profile", {k: v for k, v in a.items() if k != "id"} | {"ts": now})
+    if a["followers"] is not None:
+        x("INSERT OR REPLACE INTO creator_followers(account_id, ts, count) VALUES(?, ?, ?)",
+          (a["id"], now, a["followers"]))
+    POLL["followers"].update(ok=a["followers"] is not None, err="" if a["followers"] is not None else "接口未提供粉丝数", done=now)
+    POLL["profile"].update(ok=True, err="", done=now)
+    CREATOR_MODE = "live"
+    STATE.update(auth_needed=False, auth_error="")
+    return True, ""
+
+
+def creator_works():
+    if CREATOR_MODE != "live":
+        return False, STATE["auth_error"] or "请先同步创作者账号"
+    try:
+        rows = CREATOR.works()
+    except CREATOR_ERROR as exc:
+        return False, str(exc)
+    return save_creator_works(rows)
+
+
+def save_creator_works(rows):
+    with _dblock:
+        x("UPDATE works SET ord=999")
+        for n, w in enumerate(rows):
+            x("""INSERT INTO works(item_id, created, ord) VALUES(?,?,?)
+                 ON CONFLICT(item_id) DO UPDATE SET ord=excluded.ord, created=excluded.created""",
+              (w["id"], w["created"] or (int(w["id"]) >> 32), n))
+            x("INSERT OR REPLACE INTO creator_works(item_id,title,plays,likes,comments) VALUES(?,?,?,?,?)",
+              (w["id"], w["title"], w["plays"], w["likes"], w["comments"]))
+    return True, ""
+
+
+def creator_command(args, timeout):
+    if args[:2] == ["video", "text"]:
+        return run_cli(args, timeout)
+    if args[:2] == ["comment", "list"]:
+        item = args[args.index("--video-id") + 1]
+        cursor = args[args.index("--page-token") + 1] if "--page-token" in args else "0"
+        if CREATOR_MODE != "live":
+            return {"ok": False, "error": {"code": "AUTH_REQUIRED", "message": STATE["auth_error"] or "请先同步创作者账号"}}
+        if q1("SELECT item_id FROM works WHERE item_id=? AND ord<999", (item,)):
+            if CREATOR_EXTENSION is not None and (CREATOR_EXTENSION.status()["connected"] or not CREATOR.port):
+                return {"ok": False, "error": {"code": "UNSUPPORTED",
+                        "message": "请在创作者中心打开该作品的评论；扩展会自动接收可识别的评论"}}
+            try:
+                return {"ok": True, "data": CREATOR.comments(item, cursor)}
+            except CREATOR_ERROR as exc:
+                return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
+        return {"ok": False, "error": {"code": "UNSUPPORTED", "message": "实验评论仅支持已同步的本人作品"}}
+    return {"ok": False, "error": {"code": "UNSUPPORTED", "message": "创作者中心模式不支持此操作"}}
+
+
 def due(name):
     return name in FORCE or time.time() - POLL[name]["last"] >= INTERVALS[name]
 
@@ -706,9 +858,11 @@ def poller():
         try:
             if time.time() - SYS["cli_checked"] > 6 * 3600:  # CLI 会自己升级，隔几小时看一眼版本号
                 load_cli_version()
-            pulse_daily()
-            for name in TASK_ORDER:
-                drain_force_items()
+            if CREATOR is None:
+                pulse_daily()
+            for name in (TASK_ORDER if CREATOR is None else ("comments",) if "comments" in FORCE else ()):
+                if CREATOR is None:
+                    drain_force_items()
                 if due(name):
                     run_task(name)
             drain_force_items()
@@ -842,10 +996,19 @@ def public(c):
 
 
 # ---------------------------------------------------------------- 接口
+def follower_rows():
+    if CREATOR is not None:
+        rows = q("SELECT ts, count FROM creator_followers WHERE account_id=? ORDER BY ts",
+                 (kv_get("creator_account_id"),))
+    else:
+        rows = q("SELECT ts, count FROM followers ORDER BY ts")
+    return [(r["ts"], r["count"]) for r in rows]
+
+
 def follower_series():
     """粉丝曲线：最近 7 天每 10 分钟一个点全留；更早的每小时留一个，免得越攒越大。"""
     now = int(time.time())
-    rows = [(r["ts"], r["count"]) for r in q("SELECT ts, count FROM followers ORDER BY ts")]
+    rows = follower_rows()
     out, last_hour = [], None
     for ts, c in rows:
         if ts >= now - 7 * 86400:
@@ -904,7 +1067,10 @@ def api_state(_qs):
     today0 = before[-1] if before else next((c for t, c in rows if t >= midnight), None)
     data, recent = analyze(), set(recent_items())
     works = []
-    for w in q("SELECT * FROM works ORDER BY ord ASC, created DESC LIMIT 20"):
+    for w in q("""SELECT works.*, creator_works.title AS creator_title, creator_works.plays, creator_works.likes,
+                         creator_works.comments AS creator_comments FROM works
+                  LEFT JOIN creator_works USING (item_id) WHERE (? OR ord<999)
+                  ORDER BY ord ASC, created DESC LIMIT 20""", (CREATOR is None,)):
         items = data.get(w["item_id"], []) if w["polled"] else []
         open_q = [i for i in items if i["is_q"] and not i["my_reply"] and not i["batchy"]]
         totals = [[r["ts"], r["total"]] for r in
@@ -912,7 +1078,8 @@ def api_state(_qs):
         b = q1("SELECT ts, total FROM comment_totals WHERE item_id=? AND ts>=? ORDER BY ts ASC LIMIT 1",
                (w["item_id"], now - 86400))
         grow = {"d": w["total"] - b["total"], "span": now - b["ts"]} if (b and w["total"] is not None) else None
-        works.append({"item_id": w["item_id"], "label": w["label"], "created": w["created"],
+        works.append({"item_id": w["item_id"], "label": w["label"] or w["creator_title"], "created": w["created"],
+                      "plays": w["plays"], "likes": w["likes"], "creator_comments": w["creator_comments"],
                       "published": w["first_comment"] or w["created"], "total": w["total"], "polled": w["polled"],
                       "stored": len(items), "new": sum(1 for i in items if i["is_new"] and not i["is_me"]),
                       "unanswered": len(open_q), "new_q": sum(1 for i in open_q if i["is_new"]),
@@ -931,6 +1098,10 @@ def api_state(_qs):
     rev2 = q1("SELECT COUNT(*) AS n FROM my_replies")
     return {
         "now": now, "demo": DEMO, "me": prof, "auth": kv_get("auth") or {}, "auth_needed": STATE["auth_needed"],
+        "creator": ({"mode": CREATOR_MODE, "comments": "experimental",
+                     "message": STATE["auth_error"] or POLL["works"]["err"],
+                     "extension": CREATOR_EXTENSION.status() if CREATOR_EXTENSION else None} if CREATOR is not None else
+                    {"mode": "demo"} if DEMO else None),
         "auth_error": STATE["auth_error"],
         "followers": {"current": cur,
                       "delta24": (cur - base24[1]) if (cur is not None and base24) else None,
@@ -1086,6 +1257,8 @@ def verify_reply(sid, iid, cid, text):
 def api_reply(b):
     if DEMO:   # 演示模式：不走下面真的发送那一段，什么都不会发到抖音（见 demo_reply）
         return demo_reply(b)
+    if CREATOR is not None:
+        return 403, {"message": "工作台为只读，请在创作者中心手动回复"}
     iid, cid = str(b.get("item") or ""), str(b.get("cid") or "")
     text = (b.get("text") or "").strip()
     if not (iid.isdigit() and cid.isdigit()):
@@ -1246,6 +1419,8 @@ def api_voice_preview(_b):
 def api_auth_begin(_b):
     if DEMO:
         return demo_block("不用登录，也不会去调抖音 CLI")
+    if CREATOR is not None:
+        return {"status": "browser", "message": "请点击连接创作者中心，在当前浏览器中登录"}
     d = GATE.run(["auth", "login", "--begin"], user=True, timeout=120)
     if not d.get("ok"):
         return 502, {"message": err_text(d)}
@@ -1267,6 +1442,8 @@ def api_auth_begin(_b):
 def api_auth_complete(_b):
     if DEMO:
         return demo_block("不用登录，也不会去调抖音 CLI")
+    if CREATOR is not None:
+        return api_creator_sync(_b)
     d = GATE.run(["auth", "login", "--complete"], user=True, timeout=120)
     if not d.get("ok"):
         return 502, {"message": err_text(d)}
@@ -1277,6 +1454,138 @@ def api_auth_complete(_b):
         WAKE.set()
         return {"status": "success"}
     return {"status": a.get("status") or "pending", "retry": a.get("retry_after_seconds")}
+
+
+def runtime_log_file(name):
+    path = runtime_path("logs")
+    os.makedirs(path, exist_ok=True)
+    return os.path.join(path, name)
+
+
+def save_creator_comment_page(item, data):
+    now = int(time.time())
+    had = q1("SELECT 1 FROM comments WHERE item_id=? LIMIT 1", (item,))
+    store_page(item, data["comments"], my_nick(), now)
+    first = q1("SELECT MIN(ctime) AS n FROM comments WHERE item_id=? AND ctime>0", (item,))["n"]
+    x("UPDATE works SET total=COALESCE(?,total), polled=?, first_comment=COALESCE(?,first_comment) "
+      "WHERE item_id=?", (data["total"], now, first, item))
+    if not had and data["comments"]:
+        x("UPDATE works SET seen=? WHERE item_id=?", (now + 1, item))
+    if data["total"] is not None:
+        x("INSERT OR REPLACE INTO comment_totals(item_id, ts, total) VALUES(?,?,?)", (item, now, data["total"]))
+
+
+def api_creator_ingest(packet):
+    if DEMO or CREATOR_EXTENSION is None:
+        return 409, {"message": "扩展同步只在正式模式可用"}
+    with CREATOR_EXTENSION.lock:
+        try:
+            tab, changes = CREATOR_EXTENSION.accept(packet)
+        except (ValueError, CREATOR_ERROR, OverflowError) as exc:
+            return 400, {"message": str(exc)}
+        a = tab["account"]
+        if a and changes:
+            try:
+                if "account" in changes:
+                    effective = a if a["followers"] is not None else a | {"followers": tab["followers"]}
+                    save_creator_account(effective)
+                    tab["stored_followers"] = effective["followers"]
+                    POLL["auth"].update(ok=True, err="", done=time.time())
+                if a["id"] != kv_get("creator_account_id"):
+                    return 409, {"message": tab["error"] or "账号身份不一致，未保存"}
+            except CREATOR_ERROR as exc:
+                tab["error"] = str(exc)
+                return 409, {"message": str(exc)}
+            tab["error"] = ""
+            if "works" in changes and tab["works"] is not None:
+                save_creator_works(tab["works"])
+                POLL["works"].update(ok=True, err="", done=time.time())
+            if "comments" in changes:
+                for item in tuple(tab["comments"]):
+                    if item not in recent_items():
+                        continue
+                    data = tab["comments"].pop(item)
+                    save_creator_comment_page(item, data)
+                    tab["comments_n"] += len(data["comments"])
+                if tab["comments_n"]:
+                    POLL["comments"].update(ok=True, err="", done=time.time())
+        return {"ok": True}
+
+
+def creator_diagnostics(result):
+    result["log"] = r"runtime\logs\creator-diagnostics.json"
+    try:
+        with open(runtime_log_file("creator-diagnostics.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    except OSError:
+        result["log"] = None
+        log("无法写入创作者中心诊断文件")
+    return result
+
+
+def api_creator_sync(b):
+    if DEMO or CREATOR is None:
+        return 409, {"message": "创作者中心诊断只在正式模式可用"}
+    if CREATOR_EXTENSION is None:
+        return creator_dedicated_sync()
+    with CREATOR_EXTENSION.lock:
+        status = CREATOR_EXTENSION.status()
+        if b.get("dedicated") is True:
+            return creator_dedicated_sync(status)
+        steps = [{"step": "浏览器扩展", "ok": status["connected"],
+                  "message": "已连接" if status["connected"] else "未收到心跳，请安装扩展并刷新创作者中心标签页"},
+                 {"step": "登录与账号", "ok": status["account_ready"], "message": status["message"] or
+                  ("已读取账号" if status["account_ready"] else "请登录并打开或刷新创作者中心首页以确认账号")},
+                 {"step": "作品管理", "ok": status["account_ready"] and status["works"] is not None,
+                  "message": f"捕获 {status['works']} 条" if status["works"] is not None else "请刷新作品管理页"},
+                 {"step": "评论（实验）", "ok": bool(status["comments"]),
+                  "message": f"已接收 {status['comments']} 条" if status["comments"] else "请在创作者中心查看作品的评论"}]
+        return creator_diagnostics({"steps": steps, "pages": {}, "extension": status})
+
+
+def creator_dedicated_sync(extension=None):
+    steps = []
+
+    def step(label, ok, message):
+        steps.append({"step": label, "ok": bool(ok), "message": message})
+
+    with CREATOR.lock:
+        CREATOR.report.clear()
+        try:
+            CREATOR.ensure_browser()
+            step("浏览器 / CDP", True, "已连接工作台专用浏览器")
+        except CREATOR_ERROR as exc:
+            step("浏览器 / CDP", False, str(exc))
+        except (OSError, ValueError):
+            step("浏览器 / CDP", False, "无法启动或读取专用浏览器，请检查 D 盘权限和浏览器安装")
+        if steps[0]["ok"]:
+            run_task("auth")
+            auth = POLL["auth"]
+            step("登录与账号", auth["ok"], auth["err"] or "已读取账号")
+            if auth["ok"]:
+                step("粉丝数", POLL["followers"]["ok"], POLL["followers"]["err"] or "已同步")
+                run_task("works")
+                works = POLL["works"]
+                step("作品管理", works["ok"], works["err"] or
+                     f"同步了 {q1('SELECT COUNT(*) AS n FROM works WHERE ord<999')['n']} 条近期作品")
+                if works["ok"] and (items := recent_items()):
+                    try:
+                        sample = CREATOR.comments(items[0])
+                        step("评论（实验）", True, f"首条作品可读取 {len(sample['comments'])} 条评论")
+                        save_creator_comment_page(items[0], sample)
+                    except CREATOR_ERROR as exc:
+                        step("评论（实验）", False, str(exc))
+                    if not extension or not extension["connected"]:
+                        FORCE.add("comments")
+                        WAKE.set()
+            elif CREATOR.report.get("账号首页", {}).get("login_ui"):
+                try:
+                    rows = CREATOR.works()
+                    step("作品管理", True, f"读取到 {len(rows)} 条，账号身份未确认，未保存")
+                except CREATOR_ERROR as exc:
+                    step("作品管理", False, str(exc))
+        result = creator_diagnostics({"steps": steps, "pages": dict(CREATOR.report), "extension": extension})
+        return {**result, "browser_path": CREATOR.executable}
 
 
 def api_label(b):
@@ -1360,6 +1669,70 @@ def api_ideas(_qs):
     return {"ideas": ideas, "history": hist, "analyses": analyses}
 
 
+WORKFLOW_CHECKS = ("已核对事实和素材版权", "已检查标题、文案和封面", "已准备素材，确认在官方页面手动发布")
+
+
+def api_workflow(_qs):
+    return {"profile": kv_get("workflow_profile") or {}, "checks": WORKFLOW_CHECKS,
+            "drafts": [dict(r) for r in q("SELECT * FROM workflow_drafts ORDER BY updated DESC, id DESC")],
+            "ideas": [dict(r) for r in q("SELECT vid, title, note FROM ideas ORDER BY ts DESC, id DESC")]}
+
+
+def api_workflow_profile(b):
+    profile = {key: b.get(key, "") for key in ("positioning", "audience", "tone")}
+    if any(not isinstance(v, str) or len(v) > 500 for v in profile.values()):
+        return 400, {"message": "画像每项限 500 字"}
+    kv_set("workflow_profile", {key: val.strip() for key, val in profile.items()})
+    return {"ok": True}
+
+
+def api_workflow_draft(b):
+    draft_id = b.get("id")
+    if draft_id is not None and (type(draft_id) is not int or not 0 < draft_id < 2**63):
+        return 400, {"message": "草稿编号不对"}
+    if b.get("remove") is True:
+        if draft_id is None:
+            return 400, {"message": "草稿编号不对"}
+        x("DELETE FROM workflow_drafts WHERE id=?", (draft_id,))
+        return {"ok": True}
+    topic, markdown = b.get("topic"), b.get("markdown", "")
+    planned, checks = b.get("planned_on", ""), b.get("checklist", 0)
+    if (not isinstance(topic, str) or not topic.strip() or len(topic) > 200 or "\n" in topic or "\r" in topic
+            or not isinstance(markdown, str) or len(markdown) > 12000
+            or not isinstance(planned, str) or type(checks) is not int or not 0 <= checks < 2**len(WORKFLOW_CHECKS)):
+        return 400, {"message": "请填写选题（200 字以内），Markdown 草稿上限为 12000 字"}
+    if planned:
+        try:
+            if date.fromisoformat(planned).isoformat() != planned:
+                raise ValueError
+        except ValueError:
+            return 400, {"message": "排期日期不对"}
+    values = (topic.strip(), markdown, planned, checks, int(time.time()))
+    if draft_id is None:
+        with _dblock:
+            if q1("SELECT COUNT(*) AS n FROM workflow_drafts")["n"] >= 500:
+                return 400, {"message": "已达 500 条草稿上限，请先删除不再使用的草稿"}
+            draft_id = x("INSERT INTO workflow_drafts(topic, markdown, planned_on, checklist, updated) VALUES(?,?,?,?,?)", values)
+    else:
+        if not q1("SELECT id FROM workflow_drafts WHERE id=?", (draft_id,)):
+            return 404, {"message": "草稿不存在"}
+        x("""UPDATE workflow_drafts SET topic=?, markdown=?, planned_on=?, checklist=?, updated=?
+             WHERE id=?""", (*values, draft_id))
+    return {"id": draft_id}
+
+
+def api_workflow_export(qs):
+    draft_id = qs.get("id", "")
+    row = q1("SELECT * FROM workflow_drafts WHERE id=?", (draft_id,))
+    if not row:
+        return 404, {"message": "草稿不存在"}
+    checks = "\n".join(f"- [{'x' if row['checklist'] & (1 << n) else ' '}] {title}"
+                       for n, title in enumerate(WORKFLOW_CHECKS))
+    planned = row["planned_on"] or "未排期"
+    return {"filename": f"draft-{row['id']}.md",
+            "markdown": f"# {row['topic']}\n\n排期：{planned}\n\n{row['markdown']}\n\n## 手动发布检查\n\n{checks}\n"}
+
+
 def api_idea(b):
     """选题库：收藏一条搜索结果 / 取消收藏 / 写备注。"""
     vid = str(b.get("vid") or "")
@@ -1401,7 +1774,7 @@ def api_ideas_export(_qs):
     rows = q("""SELECT i.*, t.text AS ttext, t.chars AS tchars FROM ideas i LEFT JOIN transcripts t ON t.vid=i.vid
                 ORDER BY i.ts DESC, i.id DESC""")
     day = lambda ts: time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "—"  # noqa: E731
-    out = [f"# 选题库（{time.strftime('%Y-%m-%d %H:%M')} 导出）", "", f"共 {len(rows)} 条，来自抖音工作台。", ""]
+    out = [f"# 选题库（{time.strftime('%Y-%m-%d %H:%M')} 导出）", "", f"共 {len(rows)} 条，来自 machao-CreatorTool。", ""]
     for n, r in enumerate(rows, 1):
         title = " ".join((r["title"] or "（没有标题）").split())
         out += [f"## {n}. {title}", ""]
@@ -2056,6 +2429,9 @@ def api_setup(_qs):
     global CLI
     if DEMO:
         return demo_setup()
+    if CREATOR is not None:
+        return {"steps": {"cli": False, "login": CREATOR_MODE == "live", "key": bool(ai_key()[0]),
+                          "positioning": bool(settings_get()["positioning"].strip())}, "done": True}
     was = os.path.isfile(CLI)
     if not was:
         CLI = find_cli()
@@ -2308,6 +2684,7 @@ def api_settings_ai_test(_b):
 # 分析都是用户点了才跑的后台任务：先估算（调几次抖音接口、几次 AI、大概多少钱），确认后排队执行，带进度、能取消。
 # 结果存成「报告」，留历史。搜索结果、文字稿、评论、单条视频的 AI 提炼都按作品 ID 缓存，后面能复用就不重复拉。
 SETTINGS_DEFAULT = {
+    "browser_path": "",
     "positioning": "",      # 「我的定位」：每个人自己在设置里填，代码里不带任何人的信息
     "brands": [],           # 需小心的品牌：同上
     "basket": ["AI", "科技", "财经", "职场", "教育", "生活", "娱乐", "汽车", "健康", "情感"],
@@ -2348,6 +2725,12 @@ def clean_list(v, limit, each):
 def api_settings_save(b):
     """存「我的定位」、需小心的品牌、大盘风向的关键词、两个模型名等。key 不走这里。"""
     s = settings_get()
+    if "browser_path" in b and not DEMO and CREATOR is not None:
+        path = str(b["browser_path"] or "").strip().strip('"')
+        if path and (len(path) > 1024 or "\x00" in path or not os.path.isabs(path) or
+                     not os.path.isfile(path) or (IS_WIN and not path.lower().endswith(".exe"))):
+            return 400, {"message": "请填写本机浏览器的完整可执行文件路径"}
+        s["browser_path"] = path
     if "positioning" in b:
         s["positioning"] = str(b.get("positioning") or "").strip()[:600]
     if "brands" in b:
@@ -3362,7 +3745,7 @@ def run_mine(task):
                              f"质疑和吐槽占 {round(sum(s['doubt'] for s in ss) * 100 / n)}%"})
     if len(cmp_rows) == 2:
         blocks.append({"t": "items", "title": "商单和自己选题的评论反馈", "items": cmp_rows, "note": "这几个比例是数出来的；作品太少的时候只能看个大概。"})
-    daily = follower_daily([(r["ts"], r["count"]) for r in q("SELECT ts, count FROM followers ORDER BY ts")])
+    daily = follower_daily(follower_rows())
     if len(daily) < 7:
         growth = f"粉丝数是从看板第一次运行开始记的，现在只攒了 {len(daily)} 天，还看不出涨粉和发片的关系。攒够一两周再看。"
     else:
@@ -4241,10 +4624,15 @@ def demo_vc_ai(b):
 
 
 def demo_boot(data_dir=None):
-    """进演示模式：数据目录换成一个新的临时文件夹（绝不用真的 data/），写入虚构数据。返回这个文件夹。"""
+    """进演示模式：在项目 runtime 下创建临时数据库，不碰真的 data/。"""
     global DEMO, DATA_DIR, DB_PATH, CONN
     own = not data_dir
-    path = data_dir or tempfile.mkdtemp(prefix="dy-dash-demo-")
+    if own:
+        tmp = runtime_path("tmp")
+        os.makedirs(tmp, exist_ok=True)
+        path = tempfile.mkdtemp(prefix="dy-dash-demo-", dir=tmp)
+    else:
+        path = data_dir
     if os.path.realpath(path) == os.path.realpath(os.path.join(BASE, "data")):
         raise RuntimeError("演示模式不能用真的 data 目录")
     DEMO, DATA_DIR, DB_PATH = True, path, os.path.join(path, "dashboard.db")
@@ -4284,17 +4672,20 @@ GET_ROUTES = {"/api/state": api_state, "/api/comments": api_comments, "/api/sear
               "/api/ideas/export": api_ideas_export, "/api/analysis": api_analysis,
               "/api/analysis/export": api_analysis_export, "/api/settings": api_settings, "/api/an/tasks": api_an_tasks,
               "/api/an/reports": api_an_reports, "/api/an/report": api_an_report,
-              "/api/an/report/export": api_an_report_export, "/api/brief": api_brief, "/api/setup": api_setup}
+              "/api/an/report/export": api_an_report_export, "/api/brief": api_brief, "/api/setup": api_setup,
+              "/api/workflow": api_workflow, "/api/workflow/export": api_workflow_export}
 POST_ROUTES = {"/api/reply": api_reply, "/api/label": api_label, "/api/followup": api_followup,
                "/api/seen": api_seen, "/api/refresh": api_refresh, "/api/auth/begin": api_auth_begin,
-               "/api/auth/complete": api_auth_complete, "/api/avatar/preview": api_voice_preview,
+               "/api/auth/complete": api_auth_complete, "/api/creator/sync": api_creator_sync,
+               "/api/avatar/preview": api_voice_preview,
                "/api/snippet": api_snippet, "/api/idea": api_idea, "/api/topics": api_topics_set,
                "/api/searches": api_searches, "/api/analysis/start": api_analysis_start,
                "/api/analysis/title": api_analysis_title, "/api/analysis/delete": api_analysis_delete,
                "/api/analysis/ai": api_analysis_ai, "/api/settings/ai": api_settings_ai,
                "/api/settings/ai/test": api_settings_ai_test, "/api/settings/save": api_settings_save,
                "/api/an/estimate": api_an_estimate, "/api/an/start": api_an_start, "/api/an/cancel": api_an_cancel,
-               "/api/an/report/delete": api_an_report_delete}
+               "/api/an/report/delete": api_an_report_delete, "/api/workflow/profile": api_workflow_profile,
+               "/api/workflow/draft": api_workflow_draft}
 # 网页只许加载本机的脚本和样式；图片（头像、封面）和试听音频来自抖音的 https 地址。不许被别的网页套在框里。
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
        "media-src https:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -4303,7 +4694,7 @@ CTYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=ut
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "DyDash/1.0"
+    server_version = "machao-CreatorTool/1.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # 安静一点
@@ -4371,6 +4762,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"message": "只允许本机访问"})
         origin = self.headers.get("Origin")
+        if urlparse(self.path).path == "/api/creator/ingest":
+            return self._ingest(origin)
         if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
             return self._send(403, {"message": "来源不对"})
         if not self._authed():
@@ -4387,6 +4780,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"message": "没有这个接口"})
         self._call(route, b)
 
+    def _ingest(self, origin):
+        self.close_connection = True
+        if self.client_address[0] != "127.0.0.1" or (
+                origin is not None and not re.fullmatch(r"chrome-extension://[a-p]{32}", origin)):
+            return self._send(403, {"message": "来源不对"})
+        if self.headers.get("Transfer-Encoding") is not None or self.headers.get_content_type() != "application/json":
+            return self._send(415, {"message": "扩展请求须为 JSON"})
+        size = self.headers.get_all("Content-Length") or []
+        if len(size) != 1 or not re.fullmatch(r"[0-9]{1,10}", size[0]):
+            return self._send(400, {"message": "请求长度不对"})
+        n = int(size[0])
+        if n > 512 * 1024:
+            return self._send(413, {"message": "请求太大"})
+        self.connection.settimeout(5)
+        try:
+            packet = json.loads(self.rfile.read(n))
+        except (ValueError, TimeoutError, RecursionError):
+            return self._send(400, {"message": "请求格式不对"})
+        if not isinstance(packet, dict):
+            return self._send(400, {"message": "扩展数据必须是对象"})
+        self._call(api_creator_ingest, packet)
+
 
 def port_in_use(port):
     with socket.socket() as s:
@@ -4401,23 +4816,48 @@ class DashServer(ThreadingHTTPServer):
 
 
 def main():
-    global PORT
+    global PORT, CREATOR, CREATOR_ERROR, CREATOR_MODE, CREATOR_EXTENSION
+    configure_runtime()
     safe_console()
     want_open, demo = "--open" in sys.argv, "--demo" in sys.argv
-    if demo and "DY_DASH_PORT" not in os.environ:
+    if "DY_DASH_PORT" in os.environ:
+        PORT = int(os.environ["DY_DASH_PORT"])
+    elif demo:
         PORT = DEMO_PORT
     url = f"http://{HOST}:{PORT}/"
+    isolated_browser = (demo and IS_WIN) or "--workbench-browser" in sys.argv
+    if not demo or isolated_browser:
+        sys.path.insert(0, BASE)
+        from creator_data import CreatorData, CreatorError
+    if not demo:
+        from creator_extension import ExtensionFeed
+        CREATOR = CreatorData(browser_profile(False))
+        CREATOR_ERROR = CreatorError
+        CREATOR_EXTENSION = ExtensionFeed()
+        CREATOR_MODE = "unavailable"
+
+    def open_dashboard():
+        if not isolated_browser:
+            webbrowser.open(url)
+            return
+        browser = CREATOR or CreatorData(browser_profile(True))
+        try:
+            browser.open(url)
+        except (CreatorError, OSError, ValueError) as exc:
+            log(f"浏览器未能自动打开：{exc}。请手动打开 {url}")
 
     def already():
         print(f"端口 {PORT} 已被占用，看板可能已经在运行：{url}")
         if want_open:
-            webbrowser.open(url)
+            open_dashboard()
 
     if port_in_use(PORT):
         return already()
     try:
         srv = DashServer((HOST, PORT), Handler)
     except OSError:   # 两个看板几乎同时启动：上面的检查都过了，后到的这个占不上端口
+        if not port_in_use(PORT):
+            raise
         return already()
     if demo:
         for name in ("SIGTERM", "SIGHUP"):   # 被 kill、或者终端窗口被直接关掉时，也照 Ctrl+C 那样收场，好把临时文件夹删掉
@@ -4429,17 +4869,18 @@ def main():
         print(f"  演示数据放在临时文件夹 {path} ，关掉看板时会自动删掉。")
         threading.Thread(target=demo_ticker, daemon=True).start()
     else:
-        if not os.path.exists(CLI):
-            print("提醒：没找到 douyin-open-cli，看板拿不到数据。打开网页后会有安装引导。")
         db_init()
+        CREATOR.browser_path = settings_get()["browser_path"]
         an_boot()
         load_cli_version()
+        STATE.update(auth_needed=True, auth_error="请连接创作者中心并登录")
         if IS_WIN and not SYS.get("private_dir"):
             print("提醒：没能把 data 文件夹设成只有你自己能读。这台电脑要是还有别人用，把整个工作台文件夹放在你自己的用户文件夹里。")
         threading.Thread(target=poller, daemon=True).start()
-    log(f"抖音工作台{'（演示模式）' if demo else ''}已启动：{url}  （关掉这个窗口或按 Ctrl+C 就停了）")
+    log(f"machao-CreatorTool{'（演示模式）' if demo else ''} 已启动：{url}" +
+        ("" if "--background" in sys.argv else "  （关掉这个窗口或按 Ctrl+C 就停了）"))
     if want_open:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        threading.Timer(1.0, open_dashboard).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -4450,4 +4891,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        if "--background" in sys.argv:
+            sys.stdout = sys.stderr = open(runtime_log_file("server-background.log"), "a", encoding="utf-8", buffering=1)
+        main()
+    except Exception:
+        try:
+            with open(runtime_log_file("server-fatal.log"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+                traceback.print_exc(file=f)
+        except OSError:
+            pass
+        raise

@@ -1,4 +1,4 @@
-/* 抖音工作台的全部样式。颜色只在下面这一个变量块里出现；动效只动 transform / opacity / filter / clip-path。 */
+/* machao-CreatorTool 的全部样式。颜色只在下面这一个变量块里出现；动效只动 transform / opacity / filter / clip-path。 */
 :root {
   color-scheme: dark;
   --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
@@ -85,6 +85,9 @@ kbd { font: var(--t-micro)/1 var(--mono); padding: var(--space-1) var(--space-2)
 textarea, .field, .s-form input, select { width: 100%; border: 1px solid var(--rule-2); border-radius: var(--r-2); padding: var(--space-3); background: var(--paper-2); outline: none; transition: border-color var(--dur-1); }
 select { width: auto; height: 34px; padding: 0 var(--space-2); font-size: var(--t-meta); background: var(--paper); }
 textarea:focus-visible, .field:focus-visible, .s-form input:focus-visible, select:focus-visible { border-color: var(--ink); outline: 2px solid var(--focus); outline-offset: -1px; }
+#view-workflow label { display: block; margin: var(--space-3) 0; }
+#view-workflow fieldset { margin: var(--space-3) 0; border: 1px solid var(--rule); border-radius: var(--r-2); }
+#view-workflow .wf-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .chk { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--t-meta); color: var(--ink-2); white-space: nowrap; }
 .chk input { accent-color: var(--mark); width: 15px; height: 15px; margin: 0; }
 .chips { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; min-width: 0; }

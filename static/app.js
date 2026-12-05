@@ -1,5 +1,5 @@
 'use strict';
-/* 抖音工作台前端：每 10 秒拉一次 /api/state，其余按需拉。没有任何外部依赖。 */
+/* machao-CreatorTool 前端：每 10 秒拉一次 /api/state，其余按需拉。没有任何外部依赖。 */
 
 const TOKEN = document.querySelector('meta[name="dash-token"]').content;
 const $ = (s, el = document) => el.querySelector(s);
@@ -32,7 +32,9 @@ async function apiSend(path, body) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
-  const r = await fetch(path, opt);
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (_) { throw new Error('工作台服务未连接，请重新运行 start-workbench.bat，再刷新网页。'); }
   let data = {};
   try { data = await r.json(); } catch (_) { /* 空 */ }
   if (!r.ok) {
@@ -238,9 +240,9 @@ let WORKS_ALL = store.get('dy_works_all', '0') === '1';
 const F = { filter: 'all', hideEmoji: true, hideBatch: false, sort: 'new', today: false, topic: '' };
 /* 页面的名字全站只在这里定一次（导航、标题、快速跳转都用它）。分三组：每天 / 找选题 / 看自己 */
 const TITLES = { brief: '看板', comments: '评论', radar: '赛道雷达', bench: '对标分析', pulse: '大盘风向',
-  research: '选题库', mine: '我的观众', overview: '账号数据', avatar: 'AI 分身' };
+  research: '选题库', mine: '我的观众', overview: '账号数据', avatar: 'AI 分身', workflow: '创作流程' };
 /* 每页一句话：来这里干什么 */
-const PURPOSE = { radar: '看一个赛道最近都在讲什么，哪里挤、哪里空', bench: '把一条对标视频的文字稿和评论区放在一起拆',
+const PURPOSE = { workflow: '从一个选题开始，写草稿、排期、准备手动发布', radar: '看一个赛道最近都在讲什么，哪里挤、哪里空', bench: '把一条对标视频的文字稿和评论区放在一起拆',
   pulse: '抽样看各个大类今天在讲什么，不是全站热榜', mine: '看自己的观众是谁、最想要什么、反复在问什么', avatar: '抖音 AI 分身的状态，只看不改' };
 let BACK = null;         // 从别的页面带着任务过来（比如报告里点「拿去回复」）：记下来处，办完能一步回去
 
@@ -262,10 +264,16 @@ async function loadState() {
   }
   renderHeader();
   if (TAB === 'overview') renderOverview();
+  const selectionChanged = S.creator && !S.demo && ITEM && !workById(ITEM);
+  if (selectionChanged) {
+    ITEM = S.works[0]?.item_id || null;
+    CUR = null;
+    FOCUS_CID = null;
+  }
   renderWorksNav();
   emit('dy:state');
   const w = workById(ITEM);
-  if (TAB === 'comments' && w && w.polled && w.polled !== CPOLLED) loadComments(false);
+  if (TAB === 'comments' && w && (selectionChanged || (w.polled && w.polled !== CPOLLED))) loadComments(false);
   notifyNew();
 }
 
@@ -283,6 +291,13 @@ function renderLive() {
   if (OFFLINE && STALE) { el.className = 'live bad'; tag.textContent = '断开'; txt.textContent = '看板重启过，刷新页面'; return; }
   if (OFFLINE) { el.className = 'live bad'; tag.textContent = '断开'; txt.textContent = '看板服务没连上'; return; }
   if (!S) return;
+  if (S.creator) {
+    const mode = S.creator.mode;
+    el.className = mode === 'live' ? 'live' : 'live warn';
+    tag.textContent = { live: 'LIVE', demo: '演示', unavailable: '不可用' }[mode] || '不可用';
+    txt.textContent = S.creator.message || (mode === 'live' ? '创作者中心 · 只读' : mode === 'demo' ? '本地虚构数据' : '未连接创作者中心');
+    return;
+  }
   if (S.auth_needed) { el.className = 'live warn'; tag.textContent = '暂停'; txt.textContent = '要重新扫码登录'; return; }
   const ever = !!S.poll.last_any;   // 一次都还没同步过：不亮红色的 LIVE，照实说在等
   tag.textContent = ever ? 'LIVE' : '等待';
@@ -293,16 +308,38 @@ function renderLive() {
 
 function renderHeader() {
   const me = S.me || {};
-  $('#me-name').textContent = me.nickname || '抖音工作台';
+  $('#me-name').textContent = me.nickname || 'machao-CreatorTool';
   const av = safeUrl(me.avatar), img = $('#me-avatar');
   if (av) { if (img.getAttribute('src') !== av) img.src = av; img.hidden = false; $('#me-avatar-ph').hidden = true; }
   else $('#me-avatar-ph').textContent = (me.nickname || '我').slice(0, 1);
   const fol = S.followers.current ?? me.followers;
-  $('#me-sub').textContent = fol != null ? '粉丝 ' + fmtWan(fol) + ' 抖音工作台' : '抖音工作台';
+  $('#me-sub').textContent = fol != null ? '粉丝 ' + fmtWan(fol) + ' machao-CreatorTool' : 'machao-CreatorTool';
   renderLive();
   $('#demo-chip').hidden = !S.demo;
   if (S.demo) document.documentElement.dataset.demo = '1'; else delete document.documentElement.dataset.demo;
   const a = S.auth || {}, pill = $('#auth-pill');
+  const creator = S.creator && !S.demo;
+  $('#creator-note').hidden = !creator;
+  $('#creator-diagnose').hidden = !creator;
+  $$('[data-creator-unavailable]').forEach(el => { el.hidden = !creator; });
+  $$('[data-creator-legacy]').forEach(el => { el.hidden = !!creator; });
+  if (creator) {
+    const extension = S.creator.extension;
+    $('#creator-extension-note').hidden = !!extension?.connected;
+    $('#creator-extension-status').hidden = false;
+    $('#creator-extension-status').textContent = extension?.connected
+      ? (extension.logged_in === true ? '当前浏览器扩展已连接 · 已登录' :
+         extension.logged_in === false ? '当前浏览器扩展已连接 · 未登录' : '当前浏览器扩展已连接 · 登录状态未确认')
+      : '未收到创作者中心扩展心跳';
+    $('#auth-banner').hidden = !extension?.message && (!!extension?.account_ready || S.creator.mode === 'live');
+    $('#auth-banner-text').textContent = extension?.message || S.creator.message || '请连接创作者中心并登录';
+    $('#btn-login').textContent = '连接创作者中心';
+    pill.textContent = a.logged_in ? '已连接' : '连接创作者中心';
+    pill.className = 'pill ' + (a.logged_in ? 'good' : 'bad');
+    pill.title = '';
+  } else {
+  $('#creator-extension-note').hidden = true;
+  $('#creator-extension-status').hidden = true;
   if (S.auth_needed) {
     pill.textContent = '需要扫码登录';
     pill.className = 'pill bad';
@@ -315,6 +352,7 @@ function renderHeader() {
     pill.className = 'pill ' + (a.logged_in ? 'good' : '');
   }
   pill.title = a.expires_at && !REC() ? '访问令牌到 ' + new Date(a.expires_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + '，用的时候会自动续期' : '';
+  }
   const sys = S.sys || {};
   $('#ro-calls').textContent = fmtInt(sys.calls_today) + ' 次';
   $('#ro-cli').textContent = sys.cli_version ? 'v' + sys.cli_version : '没找到';
@@ -743,7 +781,9 @@ async function editTopics() {
 /* ---------- 作品表 / 待跟进 / 已发回复 / 系统状态 ---------- */
 function renderWorksTable() {
   const el = $('#works-table');
-  if (!S.works.length) { setHTML(el, S.auth_needed ? emptyBox('要先登录才有作品', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']], false) : skel(4)); return; }
+  if (!S.works.length) { setHTML(el, S.creator && !S.demo
+    ? emptyBox('没有已同步的作品', esc(S.creator.message || '创作者中心还未返回作品。'), [['连接创作者中心', 'login']], false)
+    : S.auth_needed ? emptyBox('要先登录才有作品', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']], false) : skel(4)); return; }
   const head = `<div class="wrow whead"><div>作品</div><div class="wnum">评论</div><div class="wnum">近 24 小时</div><div class="wnum">新评论</div><div class="wnum">待回复提问</div><div class="wspark" style="justify-content:flex-end">评论数变化</div><div></div></div>`;
   /* 默认只列自动刷新的那几条和手动拉过评论的；更早的收起来，免得一长串空行 */
   const main = S.works.filter((w) => w.auto || w.polled), rest = S.works.length - main.length;
@@ -758,9 +798,9 @@ function renderWorksTable() {
     return `<div class="wrow" data-item="${w.item_id}">
       <div class="wtitle">
         <button type="button" class="label-edit ${w.label ? '' : 'unnamed'}" data-act="label" title="点一下改名">${esc(workName(w))}</button>
-        <div class="dim">发布约 ${fmtDay(w.published)}${w.auto ? (w.today ? ' 今天 ' + w.today + ' 条评论' : '') : ' 评论不自动刷新'}</div>
+        <div class="dim">发布约 ${fmtDay(w.published)}${w.auto ? (w.today ? ' 今天 ' + w.today + ' 条评论' : '') : ' 评论不自动刷新'}${w.plays != null ? ' 播放 ' + fmtInt(w.plays) : ''}${w.likes != null ? ' 点赞 ' + fmtInt(w.likes) : ''}</div>
       </div>
-      <div class="wnum"><div class="big ${w.total == null ? 'muted' : ''}">${w.total == null ? '—' : fmtInt(w.total)}</div><div class="lbl">评论</div></div>
+      <div class="wnum"><div class="big ${(w.creator_comments ?? w.total) == null ? 'muted' : ''}">${(w.creator_comments ?? w.total) == null ? '—' : fmtInt(w.creator_comments ?? w.total)}</div><div class="lbl">评论</div></div>
       <div class="wnum">${grow}<div class="lbl">近 24 小时</div></div>
       <div class="wnum"><div class="big ${w.new ? 'hot' : 'muted'}">${w.polled ? fmtInt(w.new) : '—'}</div><div class="lbl">新评论</div></div>
       <div class="wnum"><div class="big ${w.unanswered ? '' : 'muted'}">${w.polled ? fmtInt(w.unanswered) : '—'}</div><div class="lbl">待回复提问</div></div>
@@ -877,6 +917,10 @@ function resetFilters() {
   $('#c-today').checked = false;
 }
 function gotoComment(item, cid, reply) {
+  if (S?.creator && !S.demo && !workById(item)) {
+    toast('创作者中心当前未列出这条作品');
+    return;
+  }
   if (TAB !== 'comments') BACK = { tab: TAB, y: window.scrollY };
   resetFilters();
   ITEM = item;
@@ -909,7 +953,8 @@ function renderCtx(n) {
 function renderWorksNav() {
   if (!S) return;
   if (!S.works.length) {   // 一条作品都还没有：评论区不能空着，说清楚为什么、下一步点哪
-    setHTML($('#c-list'), S.auth_needed ? emptyBox('登录以后才有评论', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']])
+    setHTML($('#c-list'), S.creator && !S.demo ? emptyBox('暂无已同步作品', '评论读取为实验功能；也可直接在创作者中心查看。', [['连接创作者中心', 'login']])
+      : S.auth_needed ? emptyBox('登录以后才有评论', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']])
       : emptyBox('还没拉到作品', '看板开着就会自己去拉，第一遍大约一两分钟。等不及可以点一下。', [['立即刷新', 'refresh-all']]));
     $('#keys-hint').hidden = true;
     $('#c-head').textContent = '';
@@ -969,7 +1014,8 @@ function renderCommentHead(r) {
   const w = workById(ITEM);
   const st = r.status && (r.status.state === 'queued' || r.status.state === 'running') ? ' 正在拉取…' : '';
   $('#c-head').innerHTML = `<h2>${esc(workName(w) || '作品')}</h2>
-    <span class="dim">评论 ${fmtInt(r.total)} 本地已存一级评论 ${fmtInt(COMMENTS.length)} ${r.polled ? '拉取于 ' + fmtTime(r.polled) : '还没拉取'}${st}</span>
+    <span class="dim">评论 ${(w?.creator_comments ?? r.total) == null ? '—' : fmtInt(w?.creator_comments ?? r.total)} 本地已存一级评论 ${fmtInt(COMMENTS.length)} ${r.polled ? '拉取于 ' + fmtTime(r.polled) : '还没拉取'}${st}</span>
+    ${S?.creator && !S.demo ? '<span class="dim">评论读取（实验） · ' + esc(r.status?.err || S.poll.tasks.comments.err || '只读；请在创作者中心手动回复') + '</span>' : ''}
     <a class="dim" href="https://www.iesdouyin.com/share/video/${esc(ITEM)}/" target="_blank" rel="noopener noreferrer">在抖音打开</a>`;
 }
 
@@ -1057,7 +1103,7 @@ function commentCard(c) {
       <div class="cmt-text">${emo(esc(tx(c.text)))}</div>
       ${topics}
       ${c.my_reply ? `<div class="myreply"><span class="tag ok">✓ 你回过</span>${emo(esc(tx(c.my_reply)))}</div>` : ''}
-      ${c.is_me ? '' : `<div class="cmt-actions"><button type="button" class="link" data-act="reply">${c.my_reply ? '再回一条' : '回复'}</button><button type="button" class="link" data-act="follow">${c.followup ? '★ 已跟进' : '☆ 跟进'}</button></div>`}
+      ${c.is_me ? '' : `<div class="cmt-actions">${S?.creator && !S.demo ? '' : `<button type="button" class="link" data-act="reply">${c.my_reply ? '再回一条' : '回复'}</button>`}<button type="button" class="link" data-act="follow">${c.followup ? '★ 已跟进' : '☆ 跟进'}</button></div>`}
       <div class="composer" hidden></div>
     </div>
   </article>`;
@@ -1584,7 +1630,49 @@ $('#av-reload').addEventListener('click', async () => {
 });
 
 /* ---------- 登录 ---------- */
+async function syncCreator(dedicated = false) {
+  showModal('<h3>创作者中心同步与诊断</h3><p>' +
+    (dedicated ? '正在检查专用浏览器、登录、作品和评论，请稍候…' : '正在检查当前浏览器扩展，请稍候…') + '</p>');
+  const body = $('#modal-body').firstElementChild;
+  try {
+    const { steps, pages, log, browser_path, extension } = await api('/api/creator/sync', {dedicated});
+    if (body.isConnected) {
+      const checks = steps.map(s => `<li>${s.ok ? '✓' : '未通过'} · ${esc(s.step)}：${esc(s.message)}</li>`).join('');
+      const details = Object.entries(pages).map(([page, p]) => {
+        const endpoints = Object.entries(p.endpoints).map(([k, v]) =>
+          `${k}：${v.json}/${v.responses} JSON（HTTP ${v.http.join('/')}）`).join('；') || '未捕获匹配接口';
+        const login = p.login_wall ? '未登录' : p.login_ui ? '已看到登录后界面' : '页面未明确显示登录状态';
+        return `<li>${esc(page)} · ${p.page_loaded ? '页面已加载' : '未确认页面加载'} · ${login} · ${esc(endpoints)}`
+          + (p.visible_works ? ` · 可见作品卡 ${p.visible_works}` : '') + '</li>';
+      }).join('');
+      const heartbeat = extension?.last_seen ? Math.max(0, Math.round(Date.now() / 1000 - extension.last_seen)) + ' 秒前' : '无';
+      const login = extension?.logged_in === true ? '已登录' : extension?.logged_in === false ? '未登录' : '未确认';
+      const counts = Object.entries(extension?.endpoints || {}).map(([k, n]) => k + '：' + n).join('；') || '无';
+      showModal(`<h3>创作者中心同步结果</h3><ul>${checks}</ul>${details ? `<ul>${details}</ul>` : ''}
+        <p class="note">扩展：${extension?.connected ? '已连接' : '未连接'} · 最近心跳：${esc(heartbeat)} · ${login}
+          ${extension?.page ? ' · 页面：' + esc(extension.page) : ''} · 捕获接口：${esc(counts)}</p>
+        ${!extension?.connected ? $('#creator-extension-note').innerHTML : ''}
+        ${browser_path ? `<p class="note">检测到的浏览器：${esc(browser_path)}</p>` : ''}
+        <p class="note">${log ? '可分享的诊断结果：' + esc(log) : '未能保存诊断文件'}</p>
+        <div class="modal-actions"><button type="button" class="btn ghost" id="creator-open">连接创作者中心</button>
+          <button type="button" class="btn ghost" id="creator-dedicated">用专用窗口同步</button>
+          <button type="button" class="btn primary" id="creator-sync">重新同步</button></div>`);
+      $('#creator-open').onclick = startLogin;
+      $('#creator-sync').onclick = () => syncCreator();
+      $('#creator-dedicated').onclick = () => syncCreator(true);
+    }
+    loadState();
+  } catch (e) {
+    if (body.isConnected) showModal(`<h3>未能同步</h3><p>${esc(e.message)}</p>`);
+  }
+}
+$('#creator-diagnose').addEventListener('click', () => syncCreator());
+
 async function startLogin() {
+  if (S?.creator && !S.demo) {
+    window.open('https://creator.douyin.com/creator-micro/content/manage', '_blank', 'noopener,noreferrer');
+    return;
+  }
   showModal('<h3>扫码登录</h3><p class="note">正在生成二维码…</p>');
   let r;
   try { r = await api('/api/auth/begin', {}); } catch (e) { showModal(`<h3>没生成二维码</h3><p>${esc(e.message)}</p><div class="modal-actions"><button type="button" class="btn primary" data-close>好的</button></div>`); return; }
@@ -1606,10 +1694,11 @@ async function startLogin() {
   };
 }
 $('#btn-login').addEventListener('click', startLogin);
-$('#auth-pill').addEventListener('click', () => { if (S && S.auth_needed) startLogin(); });
+$('#auth-pill').addEventListener('click', () => { if (S && (S.auth_needed || (S.creator && !S.demo))) startLogin(); });
 
 /* ---------- 顶栏：刷新 / 提醒 / 深浅色 ---------- */
 async function refreshAll() {
+  if (S?.creator && !S.demo) return syncCreator();
   const b = $('#btn-refresh');
   b.classList.remove('spin');
   void b.offsetWidth;
@@ -1647,7 +1736,7 @@ renderNotifyBtn();
 
 function setDocTitle() {
   const n = S ? sumAuto('new') : 0;
-  document.title = (n ? `(${n}) ` : '') + (TITLES[TAB] || '') + ' · 抖音工作台';
+  document.title = (n ? `(${n}) ` : '') + (TITLES[TAB] || '') + ' · machao-CreatorTool';
 }
 function notifyNew() {
   const n = sumAuto('new'), qn = sumAuto('new_q');
@@ -1699,15 +1788,17 @@ function showTab(t) {
     loadComments();
   }
   if (t === 'research') loadIdeas();
-  if (AN.pages.includes(t)) AN.show(t);
-  if (t === 'avatar') loadAvatar();
+  if (!(S?.creator && !S.demo && ['radar', 'bench', 'pulse', 'avatar'].includes(t))) {
+    if (AN.pages.includes(t)) AN.show(t);
+    if (t === 'avatar') loadAvatar();
+  }
   if (t !== 'comments') window.scrollTo({ top: 0 });
   emit('dy:tab', t);
   setDocTitle();
   if (BOOTED) { const h1 = $('#page-title'); h1.setAttribute('tabindex', '-1'); h1.focus({ preventScroll: true }); }   // 换页以后焦点落到页面标题上：读屏会念出到了哪一页，键盘从这一页的开头接着走
 }
 $$('.nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-const TABS = ['brief', 'comments', 'radar', 'bench', 'pulse', 'research', 'mine', 'overview', 'avatar'];
+const TABS = ['brief', 'comments', 'radar', 'bench', 'pulse', 'research', 'mine', 'overview', 'avatar', 'workflow'];
 window.addEventListener('hashchange', () => {
   const h = location.hash.replace('#', '');
   if (TABS.includes(h) && h !== TAB) switchTab(h);
@@ -1718,7 +1809,7 @@ let PAL = { items: [], i: 0 };
 function paletteItems(q) {
   const out = [];
   const add = (group, title, meta, run, keys = '') => out.push({ group, title, meta, run, hay: (title + ' ' + keys).toLowerCase() });
-  TABS.forEach((t, i) => add('页面', TITLES[t], String(i + 1), () => switchTab(t), t));
+  TABS.forEach((t, i) => add('页面', TITLES[t], i < 9 ? String(i + 1) : '', () => switchTab(t), t));
   add('动作', '分析一条视频的评论区（粘贴链接）', '', () => { switchTab('research'); setRView('vc'); $('#vc-input').focus(); }, '评论区 对标 链接');
   add('动作', '设置（DeepSeek、我的定位、合作品牌）', '', () => AN.settings(), 'settings key 模型');
   add('动作', REC() ? '关掉录屏模式' : '打开录屏模式（给评论者打码）', 'Shift R', () => AN.toggleRec(), '录屏 打码 rec');
@@ -1878,10 +1969,10 @@ window.DY = {
 };
 /* 关于：开源许可、第三方声明、源码地址 */
 function showAbout() {
-  showModal(`<h3>关于抖音工作台</h3>
+  showModal(`<h3>关于 machao-CreatorTool</h3>
     <p class="about">这是一个<b>第三方开源工具</b>，非抖音官方产品，和抖音不存在代理、合作、推荐、担保关系。数据通过你自己安装的抖音 CLI、用你自己的账号获取，只存在你这台电脑上，不收集、不上报。</p>
     <p class="about">许可证：<b>AGPL-3.0</b>。可以免费用、可以改；如果你把它分发出去，或者做成网站、服务给别人用，要按同一许可证公开你改过的完整源码。</p>
-    <p class="about">源码：<a href="https://github.com/TradingAi666/TzFilm-CreatorTool" target="_blank" rel="noopener noreferrer">https://github.com/TradingAi666/TzFilm-CreatorTool</a></p>
+    <p class="about">源码：<a href="https://github.com/machao112311/TzFilm-CreatorTool" target="_blank" rel="noopener noreferrer">machao-CreatorTool</a></p>
     <div class="modal-actions"><button type="button" class="btn primary" data-close>知道了</button></div>`);
 }
 $('#foot-about').addEventListener('click', showAbout);

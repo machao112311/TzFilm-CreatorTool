@@ -571,9 +571,13 @@ const AN = (() => {
     try { r = await api('/api/settings'); } catch (e) { toast(e.message, 'bad'); return; }
     ST.settings = r;
     const ai = r.ai, s = r.settings, rec = REC();
+    const creator = S?.creator && !S.demo;
     const where = ai.source === 'demo' ? '演示模式：用的是预置的示例结果，不会调 DeepSeek' : ai.source === 'env' ? '来自环境变量 DEEPSEEK_API_KEY' : '存在本机 data/secrets.json';
     const state = ai.configured ? `已设置${rec ? '' : `，末 4 位 ${esc(ai.tail)}`}（${where}）` : '还没设置';
     showModal(`<h3>设置</h3>
+      ${creator ? `<div class="set-sec"><h4><label for="set-browser">浏览器路径</label></h4>
+        <input class="field" id="set-browser" value="${esc(s.browser_path)}" maxlength="1024" spellcheck="false" placeholder="自动检测 Ego Lite、Edge 或 Chrome">
+        <p class="note">设定后请关闭工作台和专用浏览器，再启动。专用窗口不共享日常浏览器的登录，需要单独登录一次。</p></div>` : ''}
       <div class="set-sec"><h4>AI 分析（DeepSeek，可选）</h4>
         <p class="note" style="margin-top:0">不填也能用，只是没有 AI 归纳和选题建议。key 只存在本机，页面上不会再显示出来。发给 DeepSeek 的：分析用到的视频标题、作者名、文字稿、评论正文、点赞数、关键词，以及这里填的「我的定位」「需小心的品牌」；跑「我的观众」时还有你的作品名和最近 20 条回复。不发评论者的昵称、头像和 ID。</p>
         <div class="set-row"><label>状态</label><span id="set-ai-state">${state}</span></div>
@@ -590,13 +594,13 @@ const AN = (() => {
         <textarea class="field rec-veil" id="set-pos" aria-label="我的定位" maxlength="600" rows="3">${esc(s.positioning)}</textarea></div>
       <div class="set-sec"><h4>需小心的品牌</h4><p class="note" style="margin-top:0">常合作的甲方。建议里不会拉踩它们；涉及时会标一句「注意甲方关系」。用空格或逗号隔开。</p>
         <input class="field rec-veil" id="set-brands" aria-label="需小心的品牌，用空格或逗号隔开" value="${esc(s.brands.join(' '))}" maxlength="400"></div>
-      <div class="set-sec"><h4>大盘风向</h4><p class="note" style="margin-top:0">抽样用的大类关键词，最多 15 个。</p>
+      <div class="set-sec" ${creator ? 'hidden' : ''}><h4>大盘风向</h4><p class="note" style="margin-top:0">抽样用的大类关键词，最多 15 个。</p>
         <input class="field" id="set-basket" aria-label="大盘风向抽样的大类关键词，用空格或逗号隔开" value="${esc(s.basket.join(' '))}" maxlength="300">
         <div class="set-row"><label class="chk" style="min-width:0"><input type="checkbox" id="set-daily" ${s.pulse_daily ? 'checked' : ''}> 每天自动跑一次（每次约 ${s.basket.length} 次抖音搜索，会进搜索记录；要填了 key 才会跑）</label></div></div>
       <div class="set-sec"><h4>录屏模式</h4><p class="note" style="margin-top:0">开了以后，评论者的昵称和头像会打码，系统错误、key 的末 4 位等不适合上镜的会藏起来。快捷键 Shift + R。</p>
         <div class="set-row"><label class="chk" style="min-width:0"><input type="checkbox" id="set-rec" ${rec ? 'checked' : ''}> 打开录屏模式</label>
           <label for="set-zoom" style="min-width:0;margin-left:16px">录屏时整体放大</label><select id="set-zoom">${['1', '1.1', '1.25', '1.33'].map((z) => `<option value="${z}" ${store.get('dy_rec_zoom', '1') === z ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('')}</select></div></div>
-      <p class="note">本工具为第三方工具，非抖音官方产品。数据通过你自己装的抖音开放 CLI、用你自己的账号获取；不收集、不上报任何使用数据。<button type="button" class="link" id="set-setup">重新看一遍首次配置</button></p>
+      <p class="note">本工具为第三方工具，非抖音官方产品。使用你自己的创作者中心账号；不收集、不上报任何使用数据。<button type="button" class="link" id="set-setup">重新看一遍首次配置</button></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" id="set-save">保存</button></div>`, { wide: true });
     $('#set-setup').onclick = () => setup(true);
     $$('#modal .rec-veil').forEach((el) => { const show = () => el.classList.add('shown'); el.addEventListener('focus', show); el.addEventListener('pointerdown', show); });   // 录屏模式下这两栏先虚化，点一下（或 Tab 到）才显示
@@ -619,7 +623,8 @@ const AN = (() => {
     $('#set-rec').onchange = (ev) => setRec(ev.target.checked);
     $('#set-zoom').onchange = (ev) => { store.set('dy_rec_zoom', ev.target.value); applyRec(); };
     $('#set-save').onclick = async () => {
-      const x = await call('/api/settings/save', { positioning: $('#set-pos').value, brands: $('#set-brands').value, basket: $('#set-basket').value,
+      const x = await call('/api/settings/save', { ...($('#set-browser') ? { browser_path: $('#set-browser').value } : {}),
+        positioning: $('#set-pos').value, brands: $('#set-brands').value, basket: $('#set-basket').value,
         model_fast: $('#set-fast').value, model_deep: $('#set-deep').value, deep_thinking: $('#set-think').checked, pulse_daily: $('#set-daily').checked }, '设置已保存');
       if (x) { ST.settings = { ...r, settings: x.settings, ai: x.ai }; closeModal(); if (TAB === 'pulse') renderKind('pulse'); }
     };
@@ -628,6 +633,10 @@ const AN = (() => {
 
   /* ---------- 首次运行引导：装 CLI → 扫码登录 → 填 key（可跳过）→ 写定位（可跳过） ---------- */
   async function setup(force) {
+    if (S?.creator && !S.demo) {
+      if (force) startLogin();
+      return;
+    }
     let r;
     try { r = await api('/api/setup'); } catch (_) { return; }
     ST.setup = r;

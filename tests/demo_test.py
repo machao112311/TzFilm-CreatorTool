@@ -3,6 +3,7 @@
 不跑真的抖音 CLI、不调 DeepSeek、不连外网、不碰真的 data/：这几样都装了「绊线」，一碰就记下来，测试直接不过。
 用法：python3 -I tests/demo_test.py ."""
 import ast, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
+from pathlib import Path
 
 PROJECT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.dont_write_bytecode = True
@@ -253,12 +254,13 @@ vt, vt2 = server.api_videotext({"id": V1}), server.api_videotext({"id": ideas["i
 vcm = server.api_videocomments({"id": "2000000000000000019"})
 check(vt["chars"] > 200 and vt["cached"] and vt2["chars"] > 20 and vt2["cached"] is None and vt2["demo"] is True and len(vcm["comments"]) >= 10 and vcm["demo"] is True,
       "文字稿和「看评论」：不调接口，给预置的或者现编的")
+wf_draft = server.api_workflow_draft({"topic": "演示选题", "markdown": "演示草稿", "planned_on": "2030-01-01"})
 ARGS = {"/api/comments": {"item": works[0]["item_id"]}, "/api/search": {"kind": "video", "q": "口播"}, "/api/videotext": {"id": V1},
         "/api/videocomments": {"id": V1}, "/api/insights": {"days": "7", "topic": "钱和积分"}, "/api/analysis": {"id": V2, "set": "mine"},
         "/api/analysis/export": {"id": V1}, "/api/an/reports": {"kind": "radar"}, "/api/an/report": {"id": str(full["radar"]["id"])},
-        "/api/an/report/export": {"id": str(full["bench"]["id"])}}
+        "/api/an/report/export": {"id": str(full["bench"]["id"])}, "/api/workflow/export": {"id": str(wf_draft["id"])}}
 bad = [p for p, fn in server.GET_ROUTES.items() if isinstance(fn(ARGS.get(p, {})), tuple)]
-check(not bad and len(server.GET_ROUTES) == 19 and not TRIPS, "把 19 个读接口挨个调一遍：全都正常返回，一次 CLI、一次外部请求都没有")
+check(not bad and len(server.GET_ROUTES) == 21 and not TRIPS, "把 21 个读接口挨个调一遍：全都正常返回，一次 CLI、一次外部请求都没有")
 
 # ------------------------------------------------------------------ 3. 写操作
 print("3. 网页上的写操作：不会真的发出去，只改演示数据或者回一句「演示模式：……」")
@@ -458,9 +460,9 @@ check(not raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\n") == raw.count(b"\r
       "启动看板.bat：UTF-8 不带 BOM，全部是 CRLF 换行")
 check(lines[0] == "@echo off" and lines[1] == "chcp 65001 >nul" and all(ord(ch) < 128 for ch in lines[0] + lines[1]) and 'pushd "%~dp0"' in lines[:5],
       "头两行是纯英文，先把终端切成 UTF-8，再进到脚本自己所在的文件夹（中文路径、带空格的路径都行）")
-order = [bat.index('py -3 -c "%CHECK%"'), bat.index('python -c "%CHECK%"'), bat.index('python3 -c "%CHECK%"')]
-check(order == sorted(order) and "sys.version_info >= (3, 9)" in bat and "%PY% -I server.py --open %*" in bat and "goto nopython" in bat,
-      "依次找 py -3、python、python3（要 3.9 以上），找到就用隔离模式启动 server.py 并打开浏览器")
+finder = 'cscript.exe //nologo "%~dp0start-workbench-hidden.vbs" --find-console'
+check(finder in bat and '"%PY%" -IB server.py --open --workbench-browser %*' in bat and "goto nopython" in bat,
+      "使用共享 Python 探测脚本；找到后用隔离模式启动 server.py 并打开浏览器")
 tail = bat[bat.index(":nopython"):]
 check("https://www.python.org/downloads/" in tail and "Add python.exe to PATH" in tail and "pause" in tail and "没找到 Python" in tail
       and "pause" in bat[:bat.index(":nopython")] and not re.search(r"(?im)^\s*(del|rd|rmdir|erase|format|reg|powershell|curl|start)\b", bat),
@@ -546,11 +548,54 @@ check(survived and "完成".encode("gbk") in printed and b"?" in printed, "往 G
 
 # ------------------------------------------------------------------ 8. 真的起一次
 print("8. 真的用 --demo 起一次：启动、能访问、退出后临时文件夹不留")
+with tempfile.TemporaryDirectory(dir=wtmp) as help_dir:
+    script = shutil.copyfile(os.path.join(PROJECT, "server.py"), os.path.join(help_dir, "server.py"))
+    help_proc = real_sub_run([sys.executable, "-IB", script, "--help", "--demo", "--open"],
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=5,
+                             env=dict(os.environ, DY_DASH_PORT="invalid"))
+    check(help_proc.returncode == 0 and b"Usage:" in help_proc.stdout and os.listdir(help_dir) == ["server.py"],
+          "--help 不加载配置、不打开浏览器、不启动服务，也不创建运行目录")
+    failed = real_sub_run([sys.executable, "-IB", script], capture_output=True, timeout=5,
+                          env=dict(os.environ, DY_DASH_PORT="invalid"))
+    with open(os.path.join(help_dir, "runtime", "logs", "server-fatal.log"), encoding="utf-8") as f:
+        check(failed.returncode != 0 and b"ValueError" in failed.stderr and "ValueError" in f.read(),
+              "启动异常保留在控制台，并写入项目内 runtime/logs")
+with open(os.path.join(PROJECT, "start-workbench.bat"), "rb") as f:
+    starter = f.read()
+with open(os.path.join(PROJECT, "启动工作台.bat"), "rb") as f:
+    alias = f.read()
+check(all(s.isascii() and s.count(b"\n") == s.count(b"\r\n") for s in (starter, alias))
+      and b'call "%~dp0start-workbench.bat" %*' in alias and b'"%~dp0server.py" --open %*' in starter
+      and finder.encode("ascii") in starter and b'"%PY%" -IB' in starter
+      and b"--help" not in starter and b"pause" in starter and b'%~dp0runtime\\tmp' in starter,
+      "中英文启动脚本共用 ASCII 入口，使用项目内临时目录，直接启动并在异常退出时保留错误")
+hidden = Path(PROJECT, "start-workbench-hidden.vbs").read_text(encoding="ascii")
+install = Path(PROJECT, "install-autostart.bat").read_text(encoding="ascii")
+uninstall = Path(PROJECT, "uninstall-autostart.bat").read_text(encoding="ascii")
+run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+check("pythonw.exe" in hidden and "--background" in hidden and "--open" not in hidden
+      and 'env("DY_DASH_PORT") = "8790"' in hidden and 'env("TEMP") = runtime' in hidden
+      and f'reg.exe add "{run_key}" /v "machao-CreatorTool"' in install
+      and "%~dp0start-workbench-hidden.vbs" in install
+      and f'reg.exe delete "{run_key}" /v "machao-CreatorTool"' in uninstall,
+      "静默启动使用 pythonw，安装和移除脚本只管理当前用户的自启项")
+discovery = hidden[hidden.index("Function FindPython"):hidden.index("Function FromPyLauncher")]
+check(discovery.index('Split(env("PATH")') < discovery.index("FromPyLauncher(") < discovery.index("FromRegistry(")
+      and '"D:"' not in discovery and r'"\WindowsApps\"' in hidden and "sys.version_info >= (3, 9)" in hidden
+      and " -3 -IBS -c " in hidden and "sys.executable" in hidden
+      and 'fso.BuildPath(env("TEMP"), fso.GetTempName)' in hidden
+      and "Array(&H80000001, &H80000002)" in discovery and r'"Software\Python\PythonCore"' in discovery
+      and '"WindowedExecutablePath"' in hidden and '"ExecutablePath"' in hidden and '"\InstallPath"' in hidden,
+      "PATH 支持现有 C 盘解释器并跳过商店占位程序，随后查 py -3 和用户/全机 PythonCore 注册表")
 probe = socket.socket()
 probe.bind(("127.0.0.1", 0))
 free = probe.getsockname()[1]
 probe.close()
-env = dict(os.environ, DY_DASH_PORT=str(free), PYTHONIOENCODING="utf-8")
+outside_tmp = os.path.join(wtmp, "system-temp")
+os.makedirs(outside_tmp)
+env = dict(os.environ, DY_DASH_PORT=str(free), PYTHONIOENCODING="utf-8",
+           TEMP=outside_tmp, TMP=outside_tmp, TMPDIR=outside_tmp, SQLITE_TMPDIR=outside_tmp,
+           PYTHONPYCACHEPREFIX=outside_tmp, PYTHONDONTWRITEBYTECODE="0")
 proc = real_popen([sys.executable, "-I", os.path.join(PROJECT, "server.py"), "--demo"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=PROJECT)
 out_lines = []
 threading.Thread(target=lambda: [out_lines.append(server.decode_out(line)) for line in proc.stdout], daemon=True).start()
@@ -567,8 +612,9 @@ try:
     demo_dir = demo_dir.group(1) if demo_dir else ""
     check(code == 200 and code2 == 200 and remote["demo"] is True and remote["me"]["nickname"] == "示例博主" and len(remote["works"]) == 5
           and "演示" in out_text and "虚构" in out_text and os.path.isdir(demo_dir)
-          and os.path.realpath(demo_dir) != REAL_DATA and not os.path.realpath(demo_dir).startswith(os.path.realpath(PROJECT) + os.sep),
-          "启动时在终端里说清楚这是演示数据、数据放在哪个临时文件夹（不在项目里）；网页能打开，数据是那套虚构的")
+          and os.path.dirname(os.path.realpath(demo_dir)) == os.path.realpath(os.path.join(PROJECT, "runtime", "tmp"))
+          and os.path.realpath(demo_dir) != REAL_DATA and not os.listdir(outside_tmp),
+          "演示正常打开；系统 TEMP 指向项目外时，演示数据库仍只写到项目的 runtime/tmp")
 finally:
     proc.terminate()          # 相当于 kill：演示模式接到这个信号会照 Ctrl+C 那样收场（Windows 上是直接结束进程）
     try:

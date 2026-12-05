@@ -8,7 +8,7 @@ export function init(c) {
   /* 字是先在画布上画好、虚好的（只画一次，半分辨率就够，反正是虚的），之后每一行只是整张图在平移：
      常开的时候显卡不用每一帧都重新算一遍模糊。窗口大小或昵称变了才重画。 */
   function fillBg() {
-    const S = D.state(), nick = (S && S.me && S.me.nickname) || '抖音工作台';
+    const S = D.state(), nick = (S && S.me && S.me.nickname) || 'machao-CreatorTool';
     if (!bgIn) return;
     const fs = Math.max(48, Math.round(VP.h * 0.135)), key = nick + '|' + fs + '|' + Math.ceil(VP.w / 240);
     if (bg._key === key) return;
