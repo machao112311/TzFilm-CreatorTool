@@ -3,6 +3,7 @@
 不跑真的抖音 CLI、不调 DeepSeek、不连外网、不碰真的 data/：这几样都装了「绊线」，一碰就记下来，测试直接不过。
 用法：python3 -I tests/demo_test.py ."""
 import ast, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
+from pathlib import Path
 
 PROJECT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.dont_write_bytecode = True
@@ -564,9 +565,19 @@ with open(os.path.join(PROJECT, "start-workbench.bat"), "rb") as f:
 with open(os.path.join(PROJECT, "启动工作台.bat"), "rb") as f:
     alias = f.read()
 check(all(s.isascii() and s.count(b"\n") == s.count(b"\r\n") for s in (starter, alias))
-      and b'call "%~dp0start-workbench.bat" %*' in alias and b'"%~dp0server.py" --open --workbench-browser %*' in starter
+      and b'call "%~dp0start-workbench.bat" %*' in alias and b'"%~dp0server.py" --open %*' in starter
       and b"--help" not in starter and b"pause" in starter and b'%~dp0runtime\\tmp' in starter,
       "中英文启动脚本共用 ASCII 入口，使用项目内临时目录，直接启动并在异常退出时保留错误")
+hidden = Path(PROJECT, "start-workbench-hidden.vbs").read_text(encoding="ascii")
+install = Path(PROJECT, "install-autostart.bat").read_text(encoding="ascii")
+uninstall = Path(PROJECT, "uninstall-autostart.bat").read_text(encoding="ascii")
+run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+check("pythonw.exe" in hidden and "--background" in hidden and "--open" not in hidden
+      and 'env("DY_DASH_PORT") = "8790"' in hidden and 'env("TEMP") = runtime' in hidden
+      and f'reg.exe add "{run_key}" /v "machao-CreatorTool"' in install
+      and "%~dp0start-workbench-hidden.vbs" in install
+      and f'reg.exe delete "{run_key}" /v "machao-CreatorTool"' in uninstall,
+      "静默启动使用 D 盘的 pythonw，安装和移除脚本只管理当前用户的自启项")
 probe = socket.socket()
 probe.bind(("127.0.0.1", 0))
 free = probe.getsockname()[1]

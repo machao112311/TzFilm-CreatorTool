@@ -263,7 +263,7 @@ def capture_page(port, target, page):
 
 
 def count(value):
-    if type(value) is int and value >= 0:
+    if type(value) is int and 0 <= value <= 2**63 - 1:
         return value
     if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 18:
         return int(value)
@@ -476,10 +476,10 @@ class CreatorData:
         with self.lock:
             responses, dom = self._read_page(HOME, "账号首页")
             account = next((a for b in good_bodies(responses, "user/info")
-                            if (a := self._parse_account(b)) is not None), None)
+                            if (a := self.parse_account(b)) is not None), None)
             if account is None:
                 try:
-                    account = self._parse_account(self._fetch(ACCOUNT))
+                    account = self.parse_account(self._fetch(ACCOUNT))
                 except CreatorError as exc:
                     if exc.code == "BROWSER_UNAVAILABLE":
                         raise
@@ -503,7 +503,7 @@ class CreatorData:
             return account
 
     @staticmethod
-    def _parse_account(body):
+    def parse_account(body):
         data = body.get("data") if isinstance(body.get("data"), dict) else body
         user = data.get("user_info") or data.get("user") or (data if "uid" in data else None)
         if isinstance(user, dict) and (uid := user.get("uid") or user.get("sec_uid") or user.get("open_id")):
@@ -519,7 +519,7 @@ class CreatorData:
             empty = False
             for body in good_bodies(responses, "work_list"):
                 try:
-                    rows = self._parse_works(body)
+                    rows = self.parse_works(body)
                 except CreatorError:
                     continue
                 empty = empty or not rows
@@ -533,14 +533,14 @@ class CreatorData:
             if visible:
                 for item in visible:
                     item["statistics"] = {k: display_count(v) for k, v in item["statistics"].items()}
-                rows = self._parse_works({"items": visible})
+                rows = self.parse_works({"items": visible})
                 return list({r["id"]: r for r in rows}.values())
             if empty:
                 return []
             raise CreatorError("NO_WORK_DATA", "作品管理页没有捕获到可识别的作品列表，请运行诊断")
 
     @staticmethod
-    def _parse_works(body):
+    def parse_works(body):
         data = body.get("data") if isinstance(body.get("data"), dict) else {}
         items = next((v for v in (data.get("work_list"), body.get("aweme_list"), data.get("aweme_list"),
                                   body.get("items"), body.get("work_list"), data.get("items")) if isinstance(v, list)), None)
@@ -572,19 +572,22 @@ class CreatorData:
                 if body is None:
                     body = self._fetch(COMMENTS + "?" + urlencode({"aweme_id": item, "cursor": cursor,
                                                                    "count": 50, "aid": 2906}))
-            data = body.get("data") if isinstance(body.get("data"), dict) else body
-            comments = data.get("comments")
-            if not isinstance(comments, list) or any(
-                    not isinstance(c, dict) or not numeric_id(c.get("cid")) or not isinstance(c.get("text"), str)
-                    for c in comments):
-                raise CreatorError("UNSUPPORTED", "")
+            return self.parse_comments(body)
         except CreatorError as exc:
             if exc.code != "UNSUPPORTED":
                 raise
             raise CreatorError("UNSUPPORTED", "评论读取为实验功能，当前接口不可用，请在创作者中心查看") from None
-        return {"comments": [{"cid": numeric_id(c["cid"]), "text": c["text"],
+    @staticmethod
+    def parse_comments(body):
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        comments = data.get("comments")
+        if not isinstance(comments, list) or any(
+                not isinstance(c, dict) or not numeric_id(c.get("cid")) or not isinstance(c.get("text"), str)
+                for c in comments[:50]):
+            raise CreatorError("UNSUPPORTED", "评论列表结构无法识别")
+        return {"comments": [{"cid": numeric_id(c["cid"]), "text": c["text"][:2000],
                               "digg_count": count(c.get("digg_count")), "create_time": count(c.get("create_time")),
-                              "user": {k: str(c["user"].get(k) or "") for k in ("nickname", "sec_uid")}
+                              "user": {k: str(c["user"].get(k) or "")[:200] for k in ("nickname", "sec_uid")}
                               if isinstance(c.get("user"), dict) else {}}
                              for c in comments[:50]], "total": count(data.get("total")),
                 "cursor": str(data.get("cursor") or "0"), "has_more": data.get("has_more") in (1, True, "1")}

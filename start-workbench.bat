@@ -17,7 +17,7 @@ if not exist "%TEMP%\" mkdir "%TEMP%" || goto directory_error
 where.exe python.exe >nul 2>nul || goto nopython
 echo Starting machao-CreatorTool. Keep this window open.
 echo The server will print the dashboard address when it is ready.
-python.exe -IB -u "%~dp0server.py" --open --workbench-browser %*
+python.exe -IB -u "%~dp0server.py" --open %*
 set "RESULT=%ERRORLEVEL%"
 popd
 if "%RESULT%"=="0" (

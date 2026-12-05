@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import socket
@@ -15,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import creator_data as cd
+from creator_extension import ACTIVE_SECONDS, ExtensionFeed
 import server
 
 
@@ -245,6 +247,63 @@ class DatabaseTests(unittest.TestCase):
             self.addCleanup(replacement.stop)
         server.db_init()
         self.addCleanup(server.CONN.close)
+
+    def test_loopback_extension_ingest_and_diagnostics(self):
+        feed = ExtensionFeed()
+        with patch.object(server, "CREATOR_EXTENSION", feed), patch.object(server, "CREATOR", cd.CreatorData("unused")), \
+                patch.object(server, "BASE", server.DATA_DIR), server.DashServer(("127.0.0.1", 0), server.Handler) as srv:
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+
+            def post(kind, data, *, origin="chrome-extension://" + "a" * 32, key="0", size=None, **extra):
+                packet = {"kind": kind, "data": data, "session": key * 36,
+                          "page": "/creator-micro/content/manage", **extra}
+                headers = {"Content-Type": "application/json"}
+                if origin is not None:
+                    headers["Origin"] = origin
+                if size is not None:
+                    headers["Content-Length"] = str(size)
+                conn = http.client.HTTPConnection(*srv.server_address, timeout=2)
+                try:
+                    conn.request("POST", "/api/creator/ingest", json.dumps(packet), headers)
+                    res = conn.getresponse()
+                    res.read()
+                    return res.status
+                finally:
+                    conn.close()
+
+            try:
+                self.assertEqual(post("heartbeat", {}, origin="https://creator.douyin.com"), 403)
+                self.assertEqual(post("heartbeat", {}, origin="http://localhost:8790"), 403)
+                self.assertEqual(post("heartbeat", {}, size=524289), 413)
+                self.assertEqual(post("other", {}), 400)
+                self.assertEqual(post("heartbeat", {"logged_in": True, "followers": "1.2万"}, origin=None), 200)
+                self.assertTrue(feed.status()["connected"])
+                self.assertEqual(post("work_list", {"data": {"work_list": [{"aweme_id": "123", "title": "作品",
+                    "statistics": {"play_count": 90}}]}}), 200)
+                self.assertEqual(post("comment/list", {"comments": [{"cid": "987", "text": "评论",
+                    "user": {"nickname": "观众"}}], "total": 1}, item="123"), 200)
+                self.assertIsNone(server.kv_get("creator_account_id"))
+                self.assertEqual(post("user/info", {"data": {"user_info": {"uid": "1", "nickname": "手作"}}}), 200)
+                state = server.api_state({})
+                self.assertEqual(state["followers"]["current"], 12000)
+                self.assertEqual(state["works"][0]["plays"], 90)
+                self.assertEqual(server.api_comments({"item": "123"})["comments"][0]["text"], "评论")
+                self.assertEqual(post("user/info", {"user_info": {"uid": "2", "follower_count": 3}}, key="1"), 409)
+                self.assertEqual(server.kv_get("creator_account_id"), "1")
+                with patch.object(server.CREATOR, "ensure_browser", side_effect=AssertionError("unexpected browser")):
+                    result = server.api_creator_sync({})
+                self.assertTrue(result["extension"]["logged_in"])
+                self.assertEqual(result["extension"]["endpoints"], {"work_list": 1, "user/info": 1, "comment/list": 1})
+                self.assertEqual(post("heartbeat", {"logged_in": False}), 200)
+                self.assertFalse(feed.status()["account_ready"])
+                with patch("creator_extension.time.time", return_value=feed.last_heartbeat + ACTIVE_SECONDS + 1):
+                    self.assertFalse(feed.status()["connected"])
+                with patch.object(server, "DEMO", True):
+                    self.assertEqual(post("heartbeat", {}), 409)
+            finally:
+                srv.shutdown()
+                thread.join()
 
     def test_live_provider_to_dashboard(self):
         class Fake:

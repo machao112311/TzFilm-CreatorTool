@@ -324,13 +324,22 @@ function renderHeader() {
   $$('[data-creator-unavailable]').forEach(el => { el.hidden = !creator; });
   $$('[data-creator-legacy]').forEach(el => { el.hidden = !!creator; });
   if (creator) {
-    $('#auth-banner').hidden = S.creator.mode === 'live' && !S.creator.message;
-    $('#auth-banner-text').textContent = S.creator.message || '请打开创作者中心并登录';
-    $('#btn-login').textContent = '打开创作者中心';
+    const extension = S.creator.extension;
+    $('#creator-extension-note').hidden = !!extension?.connected;
+    $('#creator-extension-status').hidden = false;
+    $('#creator-extension-status').textContent = extension?.connected
+      ? (extension.logged_in === true ? '当前浏览器扩展已连接 · 已登录' :
+         extension.logged_in === false ? '当前浏览器扩展已连接 · 未登录' : '当前浏览器扩展已连接 · 登录状态未确认')
+      : '未收到创作者中心扩展心跳';
+    $('#auth-banner').hidden = !extension?.message && (!!extension?.account_ready || S.creator.mode === 'live');
+    $('#auth-banner-text').textContent = extension?.message || S.creator.message || '请连接创作者中心并登录';
+    $('#btn-login').textContent = '连接创作者中心';
     pill.textContent = a.logged_in ? '已连接' : '连接创作者中心';
     pill.className = 'pill ' + (a.logged_in ? 'good' : 'bad');
     pill.title = '';
   } else {
+  $('#creator-extension-note').hidden = true;
+  $('#creator-extension-status').hidden = true;
   if (S.auth_needed) {
     pill.textContent = '需要扫码登录';
     pill.className = 'pill bad';
@@ -773,7 +782,7 @@ async function editTopics() {
 function renderWorksTable() {
   const el = $('#works-table');
   if (!S.works.length) { setHTML(el, S.creator && !S.demo
-    ? emptyBox('没有已同步的作品', esc(S.creator.message || '创作者中心还未返回作品。'), [['打开创作者中心', 'login']], false)
+    ? emptyBox('没有已同步的作品', esc(S.creator.message || '创作者中心还未返回作品。'), [['连接创作者中心', 'login']], false)
     : S.auth_needed ? emptyBox('要先登录才有作品', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']], false) : skel(4)); return; }
   const head = `<div class="wrow whead"><div>作品</div><div class="wnum">评论</div><div class="wnum">近 24 小时</div><div class="wnum">新评论</div><div class="wnum">待回复提问</div><div class="wspark" style="justify-content:flex-end">评论数变化</div><div></div></div>`;
   /* 默认只列自动刷新的那几条和手动拉过评论的；更早的收起来，免得一长串空行 */
@@ -944,7 +953,7 @@ function renderCtx(n) {
 function renderWorksNav() {
   if (!S) return;
   if (!S.works.length) {   // 一条作品都还没有：评论区不能空着，说清楚为什么、下一步点哪
-    setHTML($('#c-list'), S.creator && !S.demo ? emptyBox('暂无已同步作品', '评论读取为实验功能；也可直接在创作者中心查看。', [['打开创作者中心', 'login']])
+    setHTML($('#c-list'), S.creator && !S.demo ? emptyBox('暂无已同步作品', '评论读取为实验功能；也可直接在创作者中心查看。', [['连接创作者中心', 'login']])
       : S.auth_needed ? emptyBox('登录以后才有评论', '登录信息由抖音 CLI 存在你电脑上。', [['扫码登录', 'login']])
       : emptyBox('还没拉到作品', '看板开着就会自己去拉，第一遍大约一两分钟。等不及可以点一下。', [['立即刷新', 'refresh-all']]));
     $('#keys-hint').hidden = true;
@@ -1621,11 +1630,12 @@ $('#av-reload').addEventListener('click', async () => {
 });
 
 /* ---------- 登录 ---------- */
-async function syncCreator() {
-  showModal('<h3>创作者中心同步与诊断</h3><p>正在检查专用浏览器、登录、作品和评论，请稍候…</p>');
+async function syncCreator(dedicated = false) {
+  showModal('<h3>创作者中心同步与诊断</h3><p>' +
+    (dedicated ? '正在检查专用浏览器、登录、作品和评论，请稍候…' : '正在检查当前浏览器扩展，请稍候…') + '</p>');
   const body = $('#modal-body').firstElementChild;
   try {
-    const { steps, pages, log, browser_path } = await api('/api/creator/sync', {});
+    const { steps, pages, log, browser_path, extension } = await api('/api/creator/sync', {dedicated});
     if (body.isConnected) {
       const checks = steps.map(s => `<li>${s.ok ? '✓' : '未通过'} · ${esc(s.step)}：${esc(s.message)}</li>`).join('');
       const details = Object.entries(pages).map(([page, p]) => {
@@ -1635,28 +1645,32 @@ async function syncCreator() {
         return `<li>${esc(page)} · ${p.page_loaded ? '页面已加载' : '未确认页面加载'} · ${login} · ${esc(endpoints)}`
           + (p.visible_works ? ` · 可见作品卡 ${p.visible_works}` : '') + '</li>';
       }).join('');
+      const heartbeat = extension?.last_seen ? Math.max(0, Math.round(Date.now() / 1000 - extension.last_seen)) + ' 秒前' : '无';
+      const login = extension?.logged_in === true ? '已登录' : extension?.logged_in === false ? '未登录' : '未确认';
+      const counts = Object.entries(extension?.endpoints || {}).map(([k, n]) => k + '：' + n).join('；') || '无';
       showModal(`<h3>创作者中心同步结果</h3><ul>${checks}</ul>${details ? `<ul>${details}</ul>` : ''}
+        <p class="note">扩展：${extension?.connected ? '已连接' : '未连接'} · 最近心跳：${esc(heartbeat)} · ${login}
+          ${extension?.page ? ' · 页面：' + esc(extension.page) : ''} · 捕获接口：${esc(counts)}</p>
+        ${!extension?.connected ? $('#creator-extension-note').innerHTML : ''}
         ${browser_path ? `<p class="note">检测到的浏览器：${esc(browser_path)}</p>` : ''}
         <p class="note">${log ? '可分享的诊断结果：' + esc(log) : '未能保存诊断文件'}</p>
-        <div class="modal-actions"><button type="button" class="btn ghost" id="creator-open">打开创作者中心</button>
+        <div class="modal-actions"><button type="button" class="btn ghost" id="creator-open">连接创作者中心</button>
+          <button type="button" class="btn ghost" id="creator-dedicated">用专用窗口同步</button>
           <button type="button" class="btn primary" id="creator-sync">重新同步</button></div>`);
       $('#creator-open').onclick = startLogin;
-      $('#creator-sync').onclick = syncCreator;
+      $('#creator-sync').onclick = () => syncCreator();
+      $('#creator-dedicated').onclick = () => syncCreator(true);
     }
     loadState();
   } catch (e) {
     if (body.isConnected) showModal(`<h3>未能同步</h3><p>${esc(e.message)}</p>`);
   }
 }
-$('#creator-diagnose').addEventListener('click', syncCreator);
+$('#creator-diagnose').addEventListener('click', () => syncCreator());
 
 async function startLogin() {
   if (S?.creator && !S.demo) {
-    try {
-      const r = await api('/api/auth/begin', {});
-      showModal(`<h3>登录创作者中心</h3><p>${esc(r.message)}</p><div class="modal-actions"><button type="button" class="btn primary" id="creator-sync">我已登录，立即同步</button></div>`);
-      $('#creator-sync').onclick = syncCreator;
-    } catch (e) { toast(e.message, 'bad'); }
+    window.open('https://creator.douyin.com/creator-micro/content/manage', '_blank', 'noopener,noreferrer');
     return;
   }
   showModal('<h3>扫码登录</h3><p class="note">正在生成二维码…</p>');

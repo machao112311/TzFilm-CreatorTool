@@ -19,10 +19,11 @@ import sys
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
     if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
-        print("Usage: python server.py [--open] [--demo] [--workbench-browser]")
+        print("Usage: python server.py [--open] [--demo] [--workbench-browser] [--background]")
         print("  --open               Open the local dashboard in a browser")
         print("  --demo               Use offline demo data (default port: 8791)")
-        print("  --workbench-browser  Use the dedicated Edge/Chrome profile")
+        print("  --workbench-browser  Use the dedicated Chromium profile")
+        print("  --background        Log to runtime/logs/server-background.log")
         print("Live port: 8790 (override with DY_DASH_PORT).")
         sys.exit(0)
     if sys.version_info < (3, 9):
@@ -103,6 +104,7 @@ CLI = find_cli()
 CREATOR = None
 CREATOR_ERROR = None
 CREATOR_MODE = None
+CREATOR_EXTENSION = None
 # CLI 只能从抖音公布的官方渠道装：这里只给出官方安装指南的地址和指南里的原样命令，本工具不附带、不托管任何安装文件。
 CLI_GUIDE = "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md"
 CLI_INSTALL = {
@@ -749,14 +751,19 @@ def creator_account():
     global CREATOR_MODE
     try:
         a = CREATOR.account()
-        old = kv_get("creator_account_id")
-        if old and old != a["id"]:
-            raise CREATOR_ERROR("AUTH_REQUIRED", "请登录原来的创作者账号；不要将两个账号的数据混在一起")
+        return save_creator_account(a)
     except CREATOR_ERROR as exc:
         CREATOR_MODE = "unavailable"
         STATE.update(auth_needed=exc.code == "AUTH_REQUIRED", auth_error=str(exc))
         kv_set("auth", {"logged_in": False})
         return False, str(exc)
+
+
+def save_creator_account(a):
+    global CREATOR_MODE
+    old = kv_get("creator_account_id")
+    if old and old != a["id"]:
+        raise CREATOR_ERROR("AUTH_REQUIRED", "请登录原来的创作者账号；不要将两个账号的数据混在一起")
     now = int(time.time())
     kv_set("creator_account_id", a["id"])
     kv_set("auth", {"logged_in": True})
@@ -778,6 +785,10 @@ def creator_works():
         rows = CREATOR.works()
     except CREATOR_ERROR as exc:
         return False, str(exc)
+    return save_creator_works(rows)
+
+
+def save_creator_works(rows):
     with _dblock:
         x("UPDATE works SET ord=999")
         for n, w in enumerate(rows):
@@ -798,6 +809,9 @@ def creator_command(args, timeout):
         if CREATOR_MODE != "live":
             return {"ok": False, "error": {"code": "AUTH_REQUIRED", "message": STATE["auth_error"] or "请先同步创作者账号"}}
         if q1("SELECT item_id FROM works WHERE item_id=? AND ord<999", (item,)):
+            if CREATOR_EXTENSION is not None and (CREATOR_EXTENSION.status()["connected"] or not CREATOR.port):
+                return {"ok": False, "error": {"code": "UNSUPPORTED",
+                        "message": "请在创作者中心打开该作品的评论；扩展会自动接收可识别的评论"}}
             try:
                 return {"ok": True, "data": CREATOR.comments(item, cursor)}
             except CREATOR_ERROR as exc:
@@ -846,7 +860,7 @@ def poller():
                 load_cli_version()
             if CREATOR is None:
                 pulse_daily()
-            for name in (TASK_ORDER if CREATOR is None else ("auth", "works", "comments")):
+            for name in (TASK_ORDER if CREATOR is None else ("comments",) if "comments" in FORCE else ()):
                 if CREATOR is None:
                     drain_force_items()
                 if due(name):
@@ -1085,7 +1099,8 @@ def api_state(_qs):
     return {
         "now": now, "demo": DEMO, "me": prof, "auth": kv_get("auth") or {}, "auth_needed": STATE["auth_needed"],
         "creator": ({"mode": CREATOR_MODE, "comments": "experimental",
-                     "message": STATE["auth_error"] or POLL["works"]["err"]} if CREATOR is not None else
+                     "message": STATE["auth_error"] or POLL["works"]["err"],
+                     "extension": CREATOR_EXTENSION.status() if CREATOR_EXTENSION else None} if CREATOR is not None else
                     {"mode": "demo"} if DEMO else None),
         "auth_error": STATE["auth_error"],
         "followers": {"current": cur,
@@ -1405,13 +1420,7 @@ def api_auth_begin(_b):
     if DEMO:
         return demo_block("不用登录，也不会去调抖音 CLI")
     if CREATOR is not None:
-        try:
-            CREATOR.open()
-        except (CREATOR_ERROR, OSError, ValueError) as exc:
-            return 503, {"message": str(exc)}
-        FORCE.update(("auth", "works", "comments"))
-        WAKE.set()
-        return {"status": "browser", "message": "请在专用浏览器登录；登录后点同步，或等待自动刷新"}
+        return {"status": "browser", "message": "请点击连接创作者中心，在当前浏览器中登录"}
     d = GATE.run(["auth", "login", "--begin"], user=True, timeout=120)
     if not d.get("ok"):
         return 502, {"message": err_text(d)}
@@ -1453,9 +1462,88 @@ def runtime_log_file(name):
     return os.path.join(path, name)
 
 
-def api_creator_sync(_b):
+def save_creator_comment_page(item, data):
+    now = int(time.time())
+    had = q1("SELECT 1 FROM comments WHERE item_id=? LIMIT 1", (item,))
+    store_page(item, data["comments"], my_nick(), now)
+    first = q1("SELECT MIN(ctime) AS n FROM comments WHERE item_id=? AND ctime>0", (item,))["n"]
+    x("UPDATE works SET total=COALESCE(?,total), polled=?, first_comment=COALESCE(?,first_comment) "
+      "WHERE item_id=?", (data["total"], now, first, item))
+    if not had and data["comments"]:
+        x("UPDATE works SET seen=? WHERE item_id=?", (now + 1, item))
+    if data["total"] is not None:
+        x("INSERT OR REPLACE INTO comment_totals(item_id, ts, total) VALUES(?,?,?)", (item, now, data["total"]))
+
+
+def api_creator_ingest(packet):
+    if DEMO or CREATOR_EXTENSION is None:
+        return 409, {"message": "扩展同步只在正式模式可用"}
+    with CREATOR_EXTENSION.lock:
+        try:
+            tab, changes = CREATOR_EXTENSION.accept(packet)
+        except (ValueError, CREATOR_ERROR, OverflowError) as exc:
+            return 400, {"message": str(exc)}
+        a = tab["account"]
+        if a and changes:
+            try:
+                if "account" in changes:
+                    effective = a if a["followers"] is not None else a | {"followers": tab["followers"]}
+                    save_creator_account(effective)
+                    tab["stored_followers"] = effective["followers"]
+                    POLL["auth"].update(ok=True, err="", done=time.time())
+                if a["id"] != kv_get("creator_account_id"):
+                    return 409, {"message": tab["error"] or "账号身份不一致，未保存"}
+            except CREATOR_ERROR as exc:
+                tab["error"] = str(exc)
+                return 409, {"message": str(exc)}
+            tab["error"] = ""
+            if "works" in changes and tab["works"] is not None:
+                save_creator_works(tab["works"])
+                POLL["works"].update(ok=True, err="", done=time.time())
+            if "comments" in changes:
+                for item in tuple(tab["comments"]):
+                    if item not in recent_items():
+                        continue
+                    data = tab["comments"].pop(item)
+                    save_creator_comment_page(item, data)
+                    tab["comments_n"] += len(data["comments"])
+                if tab["comments_n"]:
+                    POLL["comments"].update(ok=True, err="", done=time.time())
+        return {"ok": True}
+
+
+def creator_diagnostics(result):
+    result["log"] = r"runtime\logs\creator-diagnostics.json"
+    try:
+        with open(runtime_log_file("creator-diagnostics.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    except OSError:
+        result["log"] = None
+        log("无法写入创作者中心诊断文件")
+    return result
+
+
+def api_creator_sync(b):
     if DEMO or CREATOR is None:
         return 409, {"message": "创作者中心诊断只在正式模式可用"}
+    if CREATOR_EXTENSION is None:
+        return creator_dedicated_sync()
+    with CREATOR_EXTENSION.lock:
+        status = CREATOR_EXTENSION.status()
+        if b.get("dedicated") is True:
+            return creator_dedicated_sync(status)
+        steps = [{"step": "浏览器扩展", "ok": status["connected"],
+                  "message": "已连接" if status["connected"] else "未收到心跳，请安装扩展并刷新创作者中心标签页"},
+                 {"step": "登录与账号", "ok": status["account_ready"], "message": status["message"] or
+                  ("已读取账号" if status["account_ready"] else "请登录并打开或刷新创作者中心首页以确认账号")},
+                 {"step": "作品管理", "ok": status["account_ready"] and status["works"] is not None,
+                  "message": f"捕获 {status['works']} 条" if status["works"] is not None else "请刷新作品管理页"},
+                 {"step": "评论（实验）", "ok": bool(status["comments"]),
+                  "message": f"已接收 {status['comments']} 条" if status["comments"] else "请在创作者中心查看作品的评论"}]
+        return creator_diagnostics({"steps": steps, "pages": {}, "extension": status})
+
+
+def creator_dedicated_sync(extension=None):
     steps = []
 
     def step(label, ok, message):
@@ -1484,24 +1572,19 @@ def api_creator_sync(_b):
                     try:
                         sample = CREATOR.comments(items[0])
                         step("评论（实验）", True, f"首条作品可读取 {len(sample['comments'])} 条评论")
-                        FORCE.add("comments")
-                        WAKE.set()
+                        save_creator_comment_page(items[0], sample)
                     except CREATOR_ERROR as exc:
                         step("评论（实验）", False, str(exc))
+                    if not extension or not extension["connected"]:
+                        FORCE.add("comments")
+                        WAKE.set()
             elif CREATOR.report.get("账号首页", {}).get("login_ui"):
                 try:
                     rows = CREATOR.works()
                     step("作品管理", True, f"读取到 {len(rows)} 条，账号身份未确认，未保存")
                 except CREATOR_ERROR as exc:
                     step("作品管理", False, str(exc))
-        result = {"steps": steps, "pages": dict(CREATOR.report),
-                  "log": r"runtime\logs\creator-diagnostics.json"}
-        try:
-            with open(runtime_log_file("creator-diagnostics.json"), "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=2)
-        except OSError:
-            result["log"] = None
-            log("无法写入创作者中心诊断文件")
+        result = creator_diagnostics({"steps": steps, "pages": dict(CREATOR.report), "extension": extension})
         return {**result, "browser_path": CREATOR.executable}
 
 
@@ -4679,6 +4762,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"message": "只允许本机访问"})
         origin = self.headers.get("Origin")
+        if urlparse(self.path).path == "/api/creator/ingest":
+            return self._ingest(origin)
         if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
             return self._send(403, {"message": "来源不对"})
         if not self._authed():
@@ -4695,6 +4780,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"message": "没有这个接口"})
         self._call(route, b)
 
+    def _ingest(self, origin):
+        self.close_connection = True
+        if self.client_address[0] != "127.0.0.1" or (
+                origin is not None and not re.fullmatch(r"chrome-extension://[a-p]{32}", origin)):
+            return self._send(403, {"message": "来源不对"})
+        if self.headers.get("Transfer-Encoding") is not None or self.headers.get_content_type() != "application/json":
+            return self._send(415, {"message": "扩展请求须为 JSON"})
+        size = self.headers.get_all("Content-Length") or []
+        if len(size) != 1 or not re.fullmatch(r"[0-9]{1,10}", size[0]):
+            return self._send(400, {"message": "请求长度不对"})
+        n = int(size[0])
+        if n > 512 * 1024:
+            return self._send(413, {"message": "请求太大"})
+        self.connection.settimeout(5)
+        try:
+            packet = json.loads(self.rfile.read(n))
+        except (ValueError, TimeoutError, RecursionError):
+            return self._send(400, {"message": "请求格式不对"})
+        if not isinstance(packet, dict):
+            return self._send(400, {"message": "扩展数据必须是对象"})
+        self._call(api_creator_ingest, packet)
+
 
 def port_in_use(port):
     with socket.socket() as s:
@@ -4709,7 +4816,7 @@ class DashServer(ThreadingHTTPServer):
 
 
 def main():
-    global PORT, CREATOR, CREATOR_ERROR, CREATOR_MODE
+    global PORT, CREATOR, CREATOR_ERROR, CREATOR_MODE, CREATOR_EXTENSION
     configure_runtime()
     safe_console()
     want_open, demo = "--open" in sys.argv, "--demo" in sys.argv
@@ -4718,13 +4825,15 @@ def main():
     elif demo:
         PORT = DEMO_PORT
     url = f"http://{HOST}:{PORT}/"
-    isolated_browser = IS_WIN or "--workbench-browser" in sys.argv
+    isolated_browser = (demo and IS_WIN) or "--workbench-browser" in sys.argv
     if not demo or isolated_browser:
         sys.path.insert(0, BASE)
         from creator_data import CreatorData, CreatorError
     if not demo:
+        from creator_extension import ExtensionFeed
         CREATOR = CreatorData(browser_profile(False))
         CREATOR_ERROR = CreatorError
+        CREATOR_EXTENSION = ExtensionFeed()
         CREATOR_MODE = "unavailable"
 
     def open_dashboard():
@@ -4764,11 +4873,12 @@ def main():
         CREATOR.browser_path = settings_get()["browser_path"]
         an_boot()
         load_cli_version()
-        STATE.update(auth_needed=True, auth_error="请打开创作者中心并登录")
+        STATE.update(auth_needed=True, auth_error="请连接创作者中心并登录")
         if IS_WIN and not SYS.get("private_dir"):
             print("提醒：没能把 data 文件夹设成只有你自己能读。这台电脑要是还有别人用，把整个工作台文件夹放在你自己的用户文件夹里。")
         threading.Thread(target=poller, daemon=True).start()
-    log(f"machao-CreatorTool{'（演示模式）' if demo else ''} 已启动：{url}  （关掉这个窗口或按 Ctrl+C 就停了）")
+    log(f"machao-CreatorTool{'（演示模式）' if demo else ''} 已启动：{url}" +
+        ("" if "--background" in sys.argv else "  （关掉这个窗口或按 Ctrl+C 就停了）"))
     if want_open:
         threading.Timer(1.0, open_dashboard).start()
     try:
@@ -4782,6 +4892,8 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if "--background" in sys.argv:
+            sys.stdout = sys.stderr = open(runtime_log_file("server-background.log"), "a", encoding="utf-8", buffering=1)
         main()
     except Exception:
         try:
