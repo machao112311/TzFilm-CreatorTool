@@ -1046,7 +1046,8 @@ def api_state(_qs):
     works = []
     for w in q("""SELECT works.*, creator_works.title AS creator_title, creator_works.plays, creator_works.likes,
                          creator_works.comments AS creator_comments FROM works
-                  LEFT JOIN creator_works USING (item_id) ORDER BY ord ASC, created DESC LIMIT 20"""):
+                  LEFT JOIN creator_works USING (item_id) WHERE (? OR ord<999)
+                  ORDER BY ord ASC, created DESC LIMIT 20""", (CREATOR is None,)):
         items = data.get(w["item_id"], []) if w["polled"] else []
         open_q = [i for i in items if i["is_q"] and not i["my_reply"] and not i["batchy"]]
         totals = [[r["ts"], r["total"]] for r in

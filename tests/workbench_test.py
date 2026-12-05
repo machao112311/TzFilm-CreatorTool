@@ -176,6 +176,11 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(state["works"][0]["plays"], 90)
             self.assertEqual(state["works"][0]["creator_comments"], 5)
             self.assertEqual(server.api_comments({"item": "123"})["comments"][0]["text"], "观众评论")
+            with patch.object(Fake, "works", return_value=[]):
+                self.assertEqual(server.task_works(), (True, ""))
+            self.assertEqual(server.api_state({})["works"], [])
+            self.assertFalse(server.GATE.run(["comment", "list", "--video-id", "123"])["ok"])
+            self.assertIsNotNone(server.q1("SELECT item_id FROM works WHERE item_id='123'"))
             self.assertEqual(server.api_reply({"confirmed": True})[0], 403)
             self.assertFalse(server.GATE.run(["search", "video"])["ok"])
         with patch.object(server, "CREATOR", Fake()), patch.object(server, "run_cli", return_value={"ok": True}) as cli:

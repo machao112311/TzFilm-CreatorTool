@@ -262,10 +262,16 @@ async function loadState() {
   }
   renderHeader();
   if (TAB === 'overview') renderOverview();
+  const selectionChanged = S.creator && !S.demo && ITEM && !workById(ITEM);
+  if (selectionChanged) {
+    ITEM = S.works[0]?.item_id || null;
+    CUR = null;
+    FOCUS_CID = null;
+  }
   renderWorksNav();
   emit('dy:state');
   const w = workById(ITEM);
-  if (TAB === 'comments' && w && w.polled && w.polled !== CPOLLED) loadComments(false);
+  if (TAB === 'comments' && w && (selectionChanged || (w.polled && w.polled !== CPOLLED))) loadComments(false);
   notifyNew();
 }
 
@@ -897,6 +903,10 @@ function resetFilters() {
   $('#c-today').checked = false;
 }
 function gotoComment(item, cid, reply) {
+  if (S?.creator && !S.demo && !workById(item)) {
+    toast('创作者中心当前未列出这条作品');
+    return;
+  }
   if (TAB !== 'comments') BACK = { tab: TAB, y: window.scrollY };
   resetFilters();
   ITEM = item;
