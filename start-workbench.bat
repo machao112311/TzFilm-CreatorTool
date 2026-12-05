@@ -20,8 +20,11 @@ echo The server will print the dashboard address when it is ready.
 python.exe -IB -u "%~dp0server.py" --open --workbench-browser %*
 set "RESULT=%ERRORLEVEL%"
 popd
-if "%RESULT%"=="0" exit /b 0
-echo machao-CreatorTool exited with code %RESULT%. See the error above.
+if "%RESULT%"=="0" (
+  echo machao-CreatorTool stopped.
+) else (
+  echo machao-CreatorTool exited with code %RESULT%. See the error above or runtime\logs\server-fatal.log.
+)
 pause
 exit /b %RESULT%
 

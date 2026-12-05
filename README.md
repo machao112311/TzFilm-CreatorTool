@@ -16,13 +16,16 @@
 
 ## Windows：启动工作台 v1
 
-1. PowerShell 中运行 `Set-Location 'D:\Devin-work\TzFilm-CreatorTool'`。合并发布后运行 `git pull --ff-only` 更新，或使用交付的项目文件更新代码（保留原有 `data`）。需要已安装的 Edge 或 Chrome，以及 PATH 中可用的 Python 3.9 或更新版本。启动器不安装软件；缺少 Python 时请从 D 盘准备 Python 并加入 PATH。
+1. PowerShell 中运行 `Set-Location 'D:\Devin-work\machao-CreatorTool'`（如果旧文件夹仍叫 `TzFilm-CreatorTool`，继续使用旧路径）。合并发布后运行 `git pull --ff-only` 更新，或使用交付的项目文件更新代码（保留原有 `data`）。需要已安装的 Ego Lite、Edge 或 Chrome，以及 PATH 中可用的 Python 3.9 或更新版本。启动器不安装软件；缺少 Python 时请从 D 盘准备 Python 并加入 PATH。
 2. 双击 **start-workbench.bat**（**启动工作台.bat** 也可以）。保持命令行窗口打开，等它显示本地地址；如果没自动打开浏览器，手动打开该地址（默认 `http://127.0.0.1:8790/`）。应用的数据库、浏览器配置、缓存和临时文件都在项目目录里，不使用你的默认浏览器配置。浏览器的独立配置有登录状态，请勿共享整个配置目录。
 3. 点击 **打开创作者中心**，在专用窗口里完成官方登录；回工作台点击 **我已登录，立即同步**。要先离线试用，可以执行 `启动工作台.bat --demo`（虚构数据，不要求登录）。
+4. 同步无数据时点 **诊断**，查看浏览器、登录、账号、作品和实验评论各步的结果。需要反馈时发 `runtime\logs\creator-diagnostics.json`（不含 Cookie、网址参数、账号资料或评论内容）。若启动报错，保留控制台错误；服务异常退出时也会尝试写入 `runtime\logs\server-fatal.log`，分享前请检查本机路径等信息。
+
+Windows 会优先检测 Ego Lite（例如 `C:\Program Files\Citro Labs\ego lite\Application\ego.exe`），找不到再尝试 Edge 或 Chrome。也可以填写「设置 → 浏览器路径」并重启，或在启动前设置 `DY_DASH_BROWSER_PATH`（优先）。请在工作台打开的**专用**浏览器窗口里登录一次；即使日常 Ego Lite 已登录，也不会复制它的 Cookie 或打开原来的用户配置。
 
 演示数据库在项目的 `runtime\tmp\dy-dash-demo-*`（正常退出时清理），演示浏览器配置在 `runtime\demo-browser-profile`。正式数据库和浏览器配置分别在 `data\dashboard.db` 和 `data\browser-profile`；浏览器临时文件、磁盘缓存和崩溃目录都在专用配置目录内。启动脚本不使用系统临时目录。
 
-**数据范围：**连接后读取本人作品、作品列表提供的播放/点赞/评论总数，以及账号和粉丝数（趋势从同步起在本地累积）。评论正文读取为实验功能；不可用时请在创作者中心查看。全站搜索、对标评论、详细作品分析与粉丝画像、AI 分身不提供实时数据。回复和发布请在创作者中心手动完成。下面原版功能清单中的旧 CLI 操作不代表 v1 支持范围。
+**数据范围：**优先读取创作者主页、作品管理页及已发现的数据页面自己加载的数据。支持账号、粉丝趋势和至多 20 条近期作品；如果只能读取页面上的作品卡片，则卡片须有可识别的作品编号。评论正文读取仍是实验功能；可试着在专用窗口打开官方评论管理页，再回工作台点「诊断」。全站搜索、对标评论、详细作品分析与粉丝画像、AI 分身不提供实时数据。回复和发布请在创作者中心手动完成。下面原版功能清单中的旧 CLI 操作不代表 v1 支持范围。
 
 「创作流程」支持保存账号定位、受众和语气，将收藏选题带入 Markdown 草稿，设置内容日历日期，保存手动发布检查清单并导出。本流程借鉴了 [Easel](https://github.com/ZJU-REAL/Easel)（Apache-2.0）的账号画像、内容日历和人工发布设计，未捆绑其代码，见 [NOTICE](NOTICE)。
 

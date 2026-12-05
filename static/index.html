@@ -62,6 +62,7 @@
         <span id="rec-chip" class="rec-chip" hidden>录屏模式</span>
         <button type="button" id="live" class="live" title="自动刷新状态"><i class="live-dot"></i><b id="live-tag">LIVE</b><span id="live-text">连接中</span></button>
         <button type="button" id="auth-pill" class="pill">…</button>
+        <button type="button" id="creator-diagnose" class="btn ghost sm" hidden>诊断</button>
         <button type="button" id="btn-refresh" class="icon-btn" title="立即刷新全部" aria-label="立即刷新全部">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg>
         </button>
@@ -85,10 +86,10 @@
 
     <main id="main" tabindex="-1">
       <section id="view-brief" class="view active"><div id="brief-stage"></div><div id="brief-root"></div></section>
-      <section id="view-radar" class="view"><div id="an-radar"></div></section>
-      <section id="view-bench" class="view"><div id="an-bench"></div></section>
+      <section id="view-radar" class="view"><p class="panel note" data-creator-unavailable hidden>本版本无法从创作者中心搜索全站作品，赛道雷达暂不可用。</p><div id="an-radar" data-creator-legacy></div></section>
+      <section id="view-bench" class="view"><p class="panel note" data-creator-unavailable hidden>本版本无法从创作者中心读取其他账号的作品和评论，对标分析暂不可用。</p><div id="an-bench" data-creator-legacy></div></section>
       <section id="view-mine" class="view"><div id="an-mine"></div></section>
-      <section id="view-pulse" class="view"><div id="an-pulse"></div></section>
+      <section id="view-pulse" class="view"><p class="panel note" data-creator-unavailable hidden>创作者中心只提供本人数据，大盘风向暂不可用。</p><div id="an-pulse" data-creator-legacy></div></section>
 
       <!-- 账号数据：粉丝、作品、自己评论区的关心点、系统状态 -->
       <section id="view-overview" class="view">
@@ -270,7 +271,8 @@
 
       <!-- AI 分身 -->
       <section id="view-avatar" class="view">
-        <div class="grid-2">
+        <p class="panel note" data-creator-unavailable hidden>本版本无法读取 AI 分身数据，请在抖音 App 查看。</p>
+        <div class="grid-2" data-creator-legacy>
           <div class="panel first">
             <div class="panel-head"><h2>场景</h2><button type="button" class="btn ghost sm" id="av-reload">重新获取</button></div>
             <div id="av-scenes" class="scenes"></div>
@@ -281,7 +283,7 @@
             <div id="av-voice"></div>
           </div>
         </div>
-        <div class="panel">
+        <div class="panel" data-creator-legacy>
           <div class="panel-head"><h2>人设</h2><span class="note" id="av-ts"></span></div>
           <div id="av-profile" class="profile"></div>
         </div>

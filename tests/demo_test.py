@@ -554,6 +554,11 @@ with tempfile.TemporaryDirectory(dir=wtmp) as help_dir:
                              env=dict(os.environ, DY_DASH_PORT="invalid"))
     check(help_proc.returncode == 0 and b"Usage:" in help_proc.stdout and os.listdir(help_dir) == ["server.py"],
           "--help 不加载配置、不打开浏览器、不启动服务，也不创建运行目录")
+    failed = real_sub_run([sys.executable, "-IB", script], capture_output=True, timeout=5,
+                          env=dict(os.environ, DY_DASH_PORT="invalid"))
+    with open(os.path.join(help_dir, "runtime", "logs", "server-fatal.log"), encoding="utf-8") as f:
+        check(failed.returncode != 0 and b"ValueError" in failed.stderr and "ValueError" in f.read(),
+              "启动异常保留在控制台，并写入项目内 runtime/logs")
 with open(os.path.join(PROJECT, "start-workbench.bat"), "rb") as f:
     starter = f.read()
 with open(os.path.join(PROJECT, "启动工作台.bat"), "rb") as f:

@@ -32,7 +32,9 @@ async function apiSend(path, body) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
-  const r = await fetch(path, opt);
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (_) { throw new Error('工作台服务未连接，请重新运行 start-workbench.bat，再刷新网页。'); }
   let data = {};
   try { data = await r.json(); } catch (_) { /* 空 */ }
   if (!r.ok) {
@@ -318,6 +320,9 @@ function renderHeader() {
   const a = S.auth || {}, pill = $('#auth-pill');
   const creator = S.creator && !S.demo;
   $('#creator-note').hidden = !creator;
+  $('#creator-diagnose').hidden = !creator;
+  $$('[data-creator-unavailable]').forEach(el => { el.hidden = !creator; });
+  $$('[data-creator-legacy]').forEach(el => { el.hidden = !!creator; });
   if (creator) {
     $('#auth-banner').hidden = S.creator.mode === 'live' && !S.creator.message;
     $('#auth-banner-text').textContent = S.creator.message || '请打开创作者中心并登录';
@@ -1616,19 +1621,41 @@ $('#av-reload').addEventListener('click', async () => {
 });
 
 /* ---------- 登录 ---------- */
+async function syncCreator() {
+  showModal('<h3>创作者中心同步与诊断</h3><p>正在检查专用浏览器、登录、作品和评论，请稍候…</p>');
+  const body = $('#modal-body').firstElementChild;
+  try {
+    const { steps, pages, log, browser_path } = await api('/api/creator/sync', {});
+    if (body.isConnected) {
+      const checks = steps.map(s => `<li>${s.ok ? '✓' : '未通过'} · ${esc(s.step)}：${esc(s.message)}</li>`).join('');
+      const details = Object.entries(pages).map(([page, p]) => {
+        const endpoints = Object.entries(p.endpoints).map(([k, v]) =>
+          `${k}：${v.json}/${v.responses} JSON（HTTP ${v.http.join('/')}）`).join('；') || '未捕获匹配接口';
+        const login = p.login_wall ? '未登录' : p.login_ui ? '已看到登录后界面' : '页面未明确显示登录状态';
+        return `<li>${esc(page)} · ${p.page_loaded ? '页面已加载' : '未确认页面加载'} · ${login} · ${esc(endpoints)}`
+          + (p.visible_works ? ` · 可见作品卡 ${p.visible_works}` : '') + '</li>';
+      }).join('');
+      showModal(`<h3>创作者中心同步结果</h3><ul>${checks}</ul>${details ? `<ul>${details}</ul>` : ''}
+        ${browser_path ? `<p class="note">检测到的浏览器：${esc(browser_path)}</p>` : ''}
+        <p class="note">${log ? '可分享的诊断结果：' + esc(log) : '未能保存诊断文件'}</p>
+        <div class="modal-actions"><button type="button" class="btn ghost" id="creator-open">打开创作者中心</button>
+          <button type="button" class="btn primary" id="creator-sync">重新同步</button></div>`);
+      $('#creator-open').onclick = startLogin;
+      $('#creator-sync').onclick = syncCreator;
+    }
+    loadState();
+  } catch (e) {
+    if (body.isConnected) showModal(`<h3>未能同步</h3><p>${esc(e.message)}</p>`);
+  }
+}
+$('#creator-diagnose').addEventListener('click', syncCreator);
+
 async function startLogin() {
   if (S?.creator && !S.demo) {
     try {
       const r = await api('/api/auth/begin', {});
       showModal(`<h3>登录创作者中心</h3><p>${esc(r.message)}</p><div class="modal-actions"><button type="button" class="btn primary" id="creator-sync">我已登录，立即同步</button></div>`);
-      $('#creator-sync').onclick = async () => {
-        try {
-          await api('/api/auth/complete', {});
-          closeModal();
-          toast('已请求刷新，稍后查看连接状态');
-          loadState();
-        } catch (e) { toast(e.message, 'bad'); }
-      };
+      $('#creator-sync').onclick = syncCreator;
     } catch (e) { toast(e.message, 'bad'); }
     return;
   }
@@ -1657,6 +1684,7 @@ $('#auth-pill').addEventListener('click', () => { if (S && (S.auth_needed || (S.
 
 /* ---------- 顶栏：刷新 / 提醒 / 深浅色 ---------- */
 async function refreshAll() {
+  if (S?.creator && !S.demo) return syncCreator();
   const b = $('#btn-refresh');
   b.classList.remove('spin');
   void b.offsetWidth;
@@ -1746,8 +1774,10 @@ function showTab(t) {
     loadComments();
   }
   if (t === 'research') loadIdeas();
-  if (AN.pages.includes(t)) AN.show(t);
-  if (t === 'avatar') loadAvatar();
+  if (!(S?.creator && !S.demo && ['radar', 'bench', 'pulse', 'avatar'].includes(t))) {
+    if (AN.pages.includes(t)) AN.show(t);
+    if (t === 'avatar') loadAvatar();
+  }
   if (t !== 'comments') window.scrollTo({ top: 0 });
   emit('dy:tab', t);
   setDocTitle();

@@ -55,7 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
-PORT = int(os.environ.get("DY_DASH_PORT", "8790"))
+PORT = 8790
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DATA_DIR = os.path.join(BASE, "data")
@@ -1434,9 +1434,7 @@ def api_auth_complete(_b):
     if DEMO:
         return demo_block("不用登录，也不会去调抖音 CLI")
     if CREATOR is not None:
-        FORCE.update(("auth", "works", "comments"))
-        WAKE.set()
-        return {"status": "pending"}
+        return api_creator_sync(_b)
     d = GATE.run(["auth", "login", "--complete"], user=True, timeout=120)
     if not d.get("ok"):
         return 502, {"message": err_text(d)}
@@ -1447,6 +1445,64 @@ def api_auth_complete(_b):
         WAKE.set()
         return {"status": "success"}
     return {"status": a.get("status") or "pending", "retry": a.get("retry_after_seconds")}
+
+
+def runtime_log_file(name):
+    path = runtime_path("logs")
+    os.makedirs(path, exist_ok=True)
+    return os.path.join(path, name)
+
+
+def api_creator_sync(_b):
+    if DEMO or CREATOR is None:
+        return 409, {"message": "创作者中心诊断只在正式模式可用"}
+    steps = []
+
+    def step(label, ok, message):
+        steps.append({"step": label, "ok": bool(ok), "message": message})
+
+    with CREATOR.lock:
+        CREATOR.report.clear()
+        try:
+            CREATOR.ensure_browser()
+            step("浏览器 / CDP", True, "已连接工作台专用浏览器")
+        except CREATOR_ERROR as exc:
+            step("浏览器 / CDP", False, str(exc))
+        except (OSError, ValueError):
+            step("浏览器 / CDP", False, "无法启动或读取专用浏览器，请检查 D 盘权限和浏览器安装")
+        if steps[0]["ok"]:
+            run_task("auth")
+            auth = POLL["auth"]
+            step("登录与账号", auth["ok"], auth["err"] or "已读取账号")
+            if auth["ok"]:
+                step("粉丝数", POLL["followers"]["ok"], POLL["followers"]["err"] or "已同步")
+                run_task("works")
+                works = POLL["works"]
+                step("作品管理", works["ok"], works["err"] or
+                     f"同步了 {q1('SELECT COUNT(*) AS n FROM works WHERE ord<999')['n']} 条近期作品")
+                if works["ok"] and (items := recent_items()):
+                    try:
+                        sample = CREATOR.comments(items[0])
+                        step("评论（实验）", True, f"首条作品可读取 {len(sample['comments'])} 条评论")
+                        FORCE.add("comments")
+                        WAKE.set()
+                    except CREATOR_ERROR as exc:
+                        step("评论（实验）", False, str(exc))
+            elif CREATOR.report.get("账号首页", {}).get("login_ui"):
+                try:
+                    rows = CREATOR.works()
+                    step("作品管理", True, f"读取到 {len(rows)} 条，账号身份未确认，未保存")
+                except CREATOR_ERROR as exc:
+                    step("作品管理", False, str(exc))
+        result = {"steps": steps, "pages": dict(CREATOR.report),
+                  "log": r"runtime\logs\creator-diagnostics.json"}
+        try:
+            with open(runtime_log_file("creator-diagnostics.json"), "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+        except OSError:
+            result["log"] = None
+            log("无法写入创作者中心诊断文件")
+        return {**result, "browser_path": CREATOR.executable}
 
 
 def api_label(b):
@@ -2545,6 +2601,7 @@ def api_settings_ai_test(_b):
 # 分析都是用户点了才跑的后台任务：先估算（调几次抖音接口、几次 AI、大概多少钱），确认后排队执行，带进度、能取消。
 # 结果存成「报告」，留历史。搜索结果、文字稿、评论、单条视频的 AI 提炼都按作品 ID 缓存，后面能复用就不重复拉。
 SETTINGS_DEFAULT = {
+    "browser_path": "",
     "positioning": "",      # 「我的定位」：每个人自己在设置里填，代码里不带任何人的信息
     "brands": [],           # 需小心的品牌：同上
     "basket": ["AI", "科技", "财经", "职场", "教育", "生活", "娱乐", "汽车", "健康", "情感"],
@@ -2585,6 +2642,12 @@ def clean_list(v, limit, each):
 def api_settings_save(b):
     """存「我的定位」、需小心的品牌、大盘风向的关键词、两个模型名等。key 不走这里。"""
     s = settings_get()
+    if "browser_path" in b and not DEMO and CREATOR is not None:
+        path = str(b["browser_path"] or "").strip().strip('"')
+        if path and (len(path) > 1024 or "\x00" in path or not os.path.isabs(path) or
+                     not os.path.isfile(path) or (IS_WIN and not path.lower().endswith(".exe"))):
+            return 400, {"message": "请填写本机浏览器的完整可执行文件路径"}
+        s["browser_path"] = path
     if "positioning" in b:
         s["positioning"] = str(b.get("positioning") or "").strip()[:600]
     if "brands" in b:
@@ -4530,7 +4593,8 @@ GET_ROUTES = {"/api/state": api_state, "/api/comments": api_comments, "/api/sear
               "/api/workflow": api_workflow, "/api/workflow/export": api_workflow_export}
 POST_ROUTES = {"/api/reply": api_reply, "/api/label": api_label, "/api/followup": api_followup,
                "/api/seen": api_seen, "/api/refresh": api_refresh, "/api/auth/begin": api_auth_begin,
-               "/api/auth/complete": api_auth_complete, "/api/avatar/preview": api_voice_preview,
+               "/api/auth/complete": api_auth_complete, "/api/creator/sync": api_creator_sync,
+               "/api/avatar/preview": api_voice_preview,
                "/api/snippet": api_snippet, "/api/idea": api_idea, "/api/topics": api_topics_set,
                "/api/searches": api_searches, "/api/analysis/start": api_analysis_start,
                "/api/analysis/title": api_analysis_title, "/api/analysis/delete": api_analysis_delete,
@@ -4649,7 +4713,9 @@ def main():
     configure_runtime()
     safe_console()
     want_open, demo = "--open" in sys.argv, "--demo" in sys.argv
-    if demo and "DY_DASH_PORT" not in os.environ:
+    if "DY_DASH_PORT" in os.environ:
+        PORT = int(os.environ["DY_DASH_PORT"])
+    elif demo:
         PORT = DEMO_PORT
     url = f"http://{HOST}:{PORT}/"
     isolated_browser = IS_WIN or "--workbench-browser" in sys.argv
@@ -4695,6 +4761,7 @@ def main():
         threading.Thread(target=demo_ticker, daemon=True).start()
     else:
         db_init()
+        CREATOR.browser_path = settings_get()["browser_path"]
         an_boot()
         load_cli_version()
         STATE.update(auth_needed=True, auth_error="请打开创作者中心并登录")
@@ -4714,4 +4781,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        try:
+            with open(runtime_log_file("server-fatal.log"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+                traceback.print_exc(file=f)
+        except OSError:
+            pass
+        raise

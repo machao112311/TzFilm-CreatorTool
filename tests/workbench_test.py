@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -30,10 +31,26 @@ class AdapterTests(unittest.TestCase):
                 with patch.object(Path, "is_file", lambda path: path in present):
                     self.assertEqual(cd.browser_executable(), str(expected))
 
+    def test_windows_ego_and_explicit_browser_precedence(self):
+        ego_rel = "Citro Labs/ego lite/Application/ego.exe"
+        folders = ("C:/Program Files", "C:/Program Files (x86)", "/custom-local-appdata")
+        edge = Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe")
+        with patch.dict(os.environ, {"ProgramFiles": "C:/Program Files", "LOCALAPPDATA": folders[2],
+                                     "DY_DASH_BROWSER_PATH": ""}), patch.object(cd.sys, "platform", "win32"):
+            for folder in folders:
+                ego = Path(folder) / ego_rel
+                with patch.object(Path, "is_file", lambda p: p in (ego, edge)):
+                    self.assertEqual(cd.browser_executable(), str(ego))
+            explicit, env = Path("/D/custom.exe"), Path("/D/from-env.exe")
+            with patch.object(Path, "is_file", lambda p: p in (ego, explicit, env)):
+                self.assertEqual(cd.browser_executable(str(explicit)), str(explicit))
+                with patch.dict(os.environ, {"DY_DASH_BROWSER_PATH": str(env)}):
+                    self.assertEqual(cd.browser_executable(str(explicit)), str(env))
+
     def read(self, method, payload, status=200):
         tab = {"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/fake"}
         reply = {"result": {"value": {"status": status, "body": payload}}}
-        with patch.object(self.creator, "_creator_tab", return_value=tab), patch.object(cd, "cdp_call", return_value=reply) as call:
+        with patch.object(self.creator, "_json", return_value=[]), patch.object(self.creator, "_creator_tab", return_value=tab), patch.object(cd, "cdp_call", return_value=reply) as call:
             result = method()
             self.assertEqual(call.call_args.args[2], "Runtime.evaluate")
             expression = call.call_args.args[3]["expression"]
@@ -43,17 +60,65 @@ class AdapterTests(unittest.TestCase):
             return result, expression
 
     def test_account_and_works(self):
-        account, expr = self.read(self.creator.account, {"user_info": {"uid": "88", "nickname": "测试",
-                                                                      "follower_count": "120"}})
-        self.assertIn(cd.ACCOUNT, expr)
-        self.assertEqual(account["followers"], 120)
-        rows, expr = self.read(self.creator.works, {"data": {"work_list": [
+        user = {"kind": "user/info", "status": 200, "body": {"user_info": {"uid": "88", "nickname": "测试"}}}
+        work = {"kind": "work_list", "status": 200, "body": {"data": {"work_list": [
             {"aweme_id": "123", "desc": "片段", "create_time": 1700000000000,
-             "statistics": {"play_count": "25", "comment_count": 4}}]}})
-        self.assertIn(cd.WORKS, expr)
-        self.assertEqual(rows, [{"id": "123", "title": "片段", "created": 1700000000,
-                                 "plays": 25, "likes": None, "comments": 4}])
-        self.assertEqual(self.read(self.creator.works, {"data": {"work_list": []}})[0], [])
+             "statistics": {"play_count": "25", "comment_count": 4}}]}}}
+        with patch.object(self.creator, "_fetch", side_effect=AssertionError("Unexpected direct fetch")):
+            with patch.object(self.creator, "_read_page", return_value=([user], {"followers": "1.2万"})) as page:
+                self.assertEqual(self.creator.account()["followers"], 12000)
+                page.assert_called_once_with(cd.HOME, "账号首页")
+            with patch.object(self.creator, "_read_page", return_value=([work], {})) as page:
+                self.assertEqual(self.creator.works(), [{"id": "123", "title": "片段", "created": 1700000000,
+                                                        "plays": 25, "likes": None, "comments": 4}])
+                page.assert_called_once_with(cd.MANAGE, "作品管理")
+            work["body"]["data"]["work_list"].clear()
+            with patch.object(self.creator, "_read_page", return_value=([work], {})):
+                self.assertEqual(self.creator.works(), [])
+            with patch.object(self.creator, "_read_page", return_value=([], {"work": [
+                    {"id": "321", "desc": "页面作品", "statistics": {"play_count": "1.2万"}}]})):
+                self.assertEqual(self.creator.works()[0]["plays"], 12000)
+            with patch.object(self.creator, "_read_page", return_value=([], {})):
+                with self.assertRaisesRegex(cd.CreatorError, "没有捕获"):
+                    self.creator.works()
+
+    def test_page_subscribes_before_navigation_and_captures_completed_xhr(self):
+        issued = []
+        url = cd.ORIGIN + cd.WORKS + "?signature=not-for-logs"
+        payload = base64.b64encode(b'{"data":{"work_list":[{"aweme_id":"123"}]}}').decode()
+        packets = iter([
+            {"id": 1, "result": {}}, {"id": 2, "result": {}}, {"id": 3, "result": {}},
+            {"method": "Network.responseReceived", "params": {"requestId": "r", "type": "XHR",
+                                                              "response": {"url": url, "status": 200}}},
+            {"method": "Network.responseReceived", "params": {"requestId": "ignore", "type": "XHR",
+                         "response": {"url": "https://example.com" + cd.WORKS, "status": 200}}},
+            {"method": "Network.loadingFinished", "params": {"requestId": "r"}},
+            {"id": 4, "result": {"body": payload, "base64Encoded": True}},
+            {"method": "Page.loadEventFired"},
+            {"id": 5, "result": {"result": {"value": {"url": cd.MANAGE, "loggedIn": True}}}},
+        ])
+
+        @contextmanager
+        def connection(*_):
+            def send(method, params):
+                issued.append((method, params))
+                return len(issued)
+
+            def receive(_):
+                try:
+                    return next(packets)
+                except StopIteration:
+                    raise TimeoutError from None
+
+            yield send, receive
+
+        with patch.object(cd, "cdp_connection", connection):
+            responses, dom = cd.capture_page(9222, "unused", cd.MANAGE)
+        self.assertEqual([method for method, _ in issued],
+                         ["Network.enable", "Page.enable", "Page.navigate", "Network.getResponseBody", "Runtime.evaluate"])
+        self.assertEqual(responses[0]["body"]["data"]["work_list"][0]["aweme_id"], "123")
+        self.assertEqual(len(responses), 1)
+        self.assertTrue(dom["loggedIn"])
 
     def test_comments_and_failure_states(self):
         fetch = lambda: self.creator.comments("123", "0")
@@ -61,11 +126,40 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("aweme_id=123", expr)
         self.assertEqual(result["comments"][0]["text"], "你好")
         with self.assertRaises(cd.CreatorError) as auth:
-            self.read(fetch, {}, status=403)
+            self.read(fetch, {}, status=401)
         self.assertEqual(auth.exception.code, "AUTH_REQUIRED")
+        with self.assertRaisesRegex(cd.CreatorError, "实验功能"):
+            self.read(fetch, {}, status=403)
         with self.assertRaisesRegex(cd.CreatorError, "实验功能") as unsupported:
             self.read(fetch, {"data": {"unknown": []}})
         self.assertEqual(unsupported.exception.code, "UNSUPPORTED")
+
+    def test_page_comments_require_exact_work_and_cursor(self):
+        page = cd.ORIGIN + "/creator-micro/interaction/comments"
+        self.creator.pages["comments"] = page
+        comment = {"kind": "comment/list", "status": 200,
+                   "url": cd.ORIGIN + cd.COMMENTS + "?aweme_id=123&cursor=3",
+                   "body": {"comments": [{"cid": "321", "text": "测试评论"}]}}
+        with patch.object(self.creator, "_read_page", return_value=([comment], {})) as read:
+            with patch.object(self.creator, "_fetch", side_effect=cd.CreatorError("UNSUPPORTED", "")) as fallback:
+                self.assertEqual(self.creator.comments("123", "3")["comments"][0]["cid"], "321")
+                fallback.assert_not_called()
+                for item, cursor in (("321", "3"), ("123", "0")):
+                    with self.assertRaises(cd.CreatorError):
+                        self.creator.comments(item, cursor)
+            read.assert_called_once_with(page, "评论管理")
+
+    def test_login_wall_uses_page_evidence_and_closes_probe_tab(self):
+        tab = {"id": "new", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/new"}
+        row = {"kind": "user/info", "url": cd.ORIGIN + cd.ACCOUNT, "status": 403, "body": None}
+        with patch.object(self.creator, "_json", side_effect=[{"webSocketDebuggerUrl": "browser"}, [tab], None]) as http:
+            with patch.object(cd, "cdp_call", return_value={"targetId": "new"}) as create:
+                with patch.object(cd, "capture_page", return_value=([row], {"url": cd.HOME, "login": True})):
+                    with self.assertRaisesRegex(cd.CreatorError, "未登录"):
+                        self.creator.account()
+        self.assertTrue(create.call_args.args[3]["background"])
+        http.assert_called_with("/json/close/new", parse=False)
+        self.assertEqual(self.creator.report["账号首页"]["endpoints"]["user/info"]["http"], [403])
 
     def test_websocket_mask_and_fragment(self):
         captured = []
@@ -121,6 +215,9 @@ class PortablePathTests(unittest.TestCase):
                     self.assertEqual(provider.profile, expected)
 
                     def start(args, **kwargs):
+                        self.assertEqual(args[0], "ego.exe")
+                        self.assertIn("--remote-debugging-address=127.0.0.1", args)
+                        self.assertIn("--remote-debugging-port=0", args)
                         for flag, path in (("user-data-dir", expected), ("disk-cache-dir", expected / "cache"),
                                            ("crash-dumps-dir", expected / "crash")):
                             self.assertIn(f"--{flag}={path}", args)
@@ -129,7 +226,7 @@ class PortablePathTests(unittest.TestCase):
                         (expected / "DevToolsActivePort").write_text("9222\n/devtools/browser/fake\n", encoding="ascii")
                         return object()
 
-                    with patch.object(cd, "browser_executable", return_value="browser.exe"), patch.object(cd.subprocess, "Popen", side_effect=start), patch.object(provider, "_json", return_value={"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/fake"}):
+                    with patch.object(cd, "browser_executable", return_value="ego.exe"), patch.object(cd.subprocess, "Popen", side_effect=start), patch.object(provider, "_json", return_value={"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/fake"}):
                         provider.open("http://127.0.0.1:8790/")
                     self.assertEqual(provider.port, 9222)
                 self.assertEqual(list(outside.iterdir()), [])
@@ -218,6 +315,28 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(server.api_workflow({})["drafts"][0]["topic"], "原草稿")
         server.api_workflow_draft({"id": 7, "remove": True})
         self.assertGreater(server.api_workflow_draft({"topic": "新草稿"})["id"], 7)
+
+    def test_diagnostics_starts_browser_and_logs_only_summary(self):
+        creator = cd.CreatorData(Path(server.DATA_DIR) / "profile")
+        creator.executable = "C:/Program Files/Citro Labs/ego lite/Application/ego.exe"
+
+        def account():
+            creator.report["账号首页"] = {"login_ui": False, "login_wall": True, "endpoints": {}}
+            raise cd.CreatorError("AUTH_REQUIRED", "未登录，请在专用窗口登录")
+
+        with patch.object(server, "CREATOR", creator), patch.object(server, "BASE", server.DATA_DIR):
+            with patch.object(creator, "open") as start, patch.object(creator, "account", side_effect=account):
+                result = server.api_creator_sync({})
+            start.assert_called_once_with()
+            self.assertTrue(result["steps"][0]["ok"])
+            self.assertFalse(result["steps"][1]["ok"])
+            self.assertEqual(result["browser_path"], creator.executable)
+            contents = Path(server.BASE) / "runtime" / "logs" / "creator-diagnostics.json"
+            self.assertNotIn("browser_path", json.loads(contents.read_text(encoding="utf-8")))
+            path = Path(server.BASE) / "custom.exe"
+            path.touch()
+            self.assertEqual(server.api_settings_save({"browser_path": str(path)})["settings"]["browser_path"], str(path))
+            self.assertEqual(server.settings_get()["browser_path"], str(path))
 
 
 if __name__ == "__main__":

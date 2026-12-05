@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -11,12 +12,14 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 ORIGIN = "https://creator.douyin.com"
 HOME = ORIGIN + "/creator-micro/home"
+MANAGE = ORIGIN + "/creator-micro/content/manage"
 WORKS = "/janus/douyin/creator/pc/work_list"
 ACCOUNT = "/web/api/media/user/info/?aid=1128"
 COMMENTS = "/janus/douyin/creator/pc/comment/list"
@@ -29,9 +32,21 @@ class CreatorError(Exception):
         self.code = code
 
 
-def browser_executable():
+def browser_executable(configured=""):
+    override = os.environ.get("DY_DASH_BROWSER_PATH", "").strip() or configured
+    if override:
+        path = Path(override)
+        if not path.is_absolute() or not path.is_file() or (sys.platform == "win32" and path.suffix.lower() != ".exe"):
+            raise CreatorError("BROWSER_PATH_INVALID", "浏览器路径无效，请在设置中填写本机浏览器的完整可执行文件路径")
+        return str(path)
     roots = [Path(os.environ[key]) for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
              if os.environ.get(key)]
+    if sys.platform == "win32":
+        ego = "Citro Labs/ego lite/Application/ego.exe"
+        for root in (Path("C:/Program Files"), Path("C:/Program Files (x86)"), *roots):
+            path = root / ego
+            if path.is_file():
+                return str(path)
     for relative, names in (
         ("Microsoft/Edge/Application/msedge.exe", ("msedge.exe", "microsoft-edge")),
         ("Google/Chrome/Application/chrome.exe", ("chrome.exe", "google-chrome", "chromium")),
@@ -49,12 +64,14 @@ def browser_executable():
             path = shutil.which(name)
             if path:
                 return path
-    raise CreatorError("BROWSER_MISSING", "没有找到已安装的 Edge 或 Chrome")
+    raise CreatorError("BROWSER_MISSING", "没有找到 Ego Lite、Edge 或 Chrome，请在设置中填写浏览器路径")
 
 
-def cdp_call(port, target, method, params):
+@contextmanager
+def cdp_connection(port, target):
     url = urlsplit(target)
-    if (url.scheme, url.hostname, url.port) != ("ws", "127.0.0.1", port) or not url.path.startswith("/devtools/page/"):
+    if (url.scheme, url.hostname, url.port) != ("ws", "127.0.0.1", port) or not re.fullmatch(
+            r"/devtools/(page|browser)/[a-zA-Z0-9-]+", url.path):
         raise ValueError("Unexpected DevTools WebSocket")
     key = base64.b64encode(os.urandom(16)).decode("ascii")
     accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
@@ -90,34 +107,159 @@ def cdp_call(port, target, method, params):
                 raise OSError("DevTools WebSocket disconnected")
             return data
 
-        send(1, json.dumps({"id": 1, "method": method, "params": params}).encode())
-        message = bytearray()
+        next_id = 0
+
+        def command(method, params):
+            nonlocal next_id
+            next_id += 1
+            send(1, json.dumps({"id": next_id, "method": method, "params": params}).encode())
+            return next_id
+
+        def receive(until):
+            message = bytearray()
+            while True:
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("DevTools response timed out")
+                sock.settimeout(remaining)
+                flags, size = read(2)
+                if size & 128 or flags & 0x70:
+                    raise OSError("Invalid DevTools frame")
+                size = struct.unpack("!H", read(2))[0] if size == 126 else struct.unpack("!Q", read(8))[0] if size == 127 else size
+                if size + len(message) > MAX_MESSAGE:
+                    raise OSError("DevTools response too large")
+                data = read(size)
+                opcode = flags & 15
+                if opcode == 9:
+                    send(10, data)
+                    continue
+                if opcode == 10:
+                    continue
+                if opcode not in (0, 1):
+                    raise OSError("Unexpected DevTools frame")
+                message.extend(data)
+                if flags & 128:
+                    return json.loads(message)
+
+        yield command, receive
+
+
+def cdp_call(port, target, method, params):
+    with cdp_connection(port, target) as (send, receive):
+        request = send(method, params)
         until = time.monotonic() + 15
-        while time.monotonic() < until:
-            flags, size = read(2)
-            if size & 128 or flags & 0x70:
-                raise OSError("Invalid DevTools frame")
-            size = struct.unpack("!H", read(2))[0] if size == 126 else struct.unpack("!Q", read(8))[0] if size == 127 else size
-            if size + len(message) > MAX_MESSAGE:
-                raise OSError("DevTools response too large")
-            data = read(size)
-            opcode = flags & 15
-            if opcode == 9:
-                send(10, data)
-                continue
-            if opcode == 10:
-                continue
-            if opcode not in (0, 1):
-                raise OSError("Unexpected DevTools frame")
-            message.extend(data)
-            if flags & 128:
-                packet = json.loads(message)
-                message.clear()
-                if packet.get("id") == 1:
-                    if packet.get("error"):
-                        raise OSError("DevTools command failed")
-                    return packet.get("result") or {}
-        raise TimeoutError("DevTools response timed out")
+        while True:
+            packet = receive(until)
+            if packet.get("id") == request:
+                if packet.get("error"):
+                    raise OSError("DevTools command failed")
+                return packet.get("result") or {}
+
+
+def endpoint_kind(url):
+    u = urlsplit(url)
+    if u.scheme != "https" or u.netloc != "creator.douyin.com":
+        return None
+    path = u.path.lower().rstrip("/")
+    if re.search(r"/(?:work_list|aweme_list|works/list|work/list)$", path):
+        return "work_list"
+    if re.search(r"/(?:user/info|user_info|account/info)$", path):
+        return "user/info"
+    if re.search(r"/(?:comment/list|comment_list|comments/list)$", path):
+        return "comment/list"
+    if re.search(r"/(?:overview|data_overview|fans_overview|follower_overview)$", path):
+        return "overview"
+    return None
+
+
+def creator_page(url):
+    u = urlsplit(url)
+    return u.scheme == "https" and u.netloc == "creator.douyin.com" and u.path.startswith("/creator-micro/")
+
+
+VISIBLE_PAGE = r"""(async () => {
+    if (location.origin !== 'https://creator.douyin.com') return {url: location.href};
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const shown = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+    const visible = sel => [...document.querySelectorAll(sel)].some(shown);
+    const loggedIn = visible('button[class*="douyin-creator-master-button"], #douyin-creator-master-side-upload-wrap button');
+    const login = visible('img[class*="qr"], [class*="qrcode"] img, [class*="qrcode"] canvas, img[aria-label="二维码"], iframe[src*="passport"]');
+    const grab = (text, label) => (text.match(new RegExp(label + '\\s*[:：]?\\s*([\\d,.]+\\s*[万亿]?)')) || [])[1]?.trim();
+    const cards = [...document.querySelectorAll("[class*='info-title-text'], [class*='info-title-operation']")].filter(shown).slice(0, 20);
+    const work = cards.map(e => {
+        const card = e.closest("[class*='video-card']") || e.parentElement;
+        const text = card.innerText || '';
+        const link = [...card.querySelectorAll('a[href]')].find(a => /(^|\.)douyin\.com$/.test(a.hostname) && /^\/(video|note)\/\d+$/.test(a.pathname));
+        const id = card.dataset.awemeId || card.dataset.itemId || link?.pathname.split('/')[2];
+        return {id, desc: e.innerText.trim().split('\n')[0], statistics: {
+            play_count: grab(text, '播放'), digg_count: grab(text, '点赞'), comment_count: grab(text, '评论')}};
+    });
+    const links = [...document.querySelectorAll('a[href]')].filter(shown).filter(a => a.origin === location.origin &&
+        /评论管理|互动管理|数据中心|粉丝数据|粉丝分析/.test(a.innerText)).slice(0, 12).map(a => ({
+            url: a.href, kind: /评论管理|互动管理/.test(a.innerText) ? 'comments' : 'overview'
+        }));
+    const text = document.body?.innerText || '';
+    if (location.pathname === '/creator-micro/content/manage' && work.length && work.length < 20 && !login) {
+        const first = cards[0];
+        let scroll = first.parentElement;
+        while (scroll && !(scroll.scrollHeight > scroll.clientHeight && /auto|scroll/.test(getComputedStyle(scroll).overflowY))) {
+            scroll = scroll.parentElement;
+        }
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+        else window.scrollTo(0, document.body.scrollHeight);
+        await new Promise(resolve => setTimeout(resolve, 700));
+    }
+    return {url: location.href, loggedIn, login, work, links, followers: grab(text.slice(0, 3000), '粉丝(?:数)?')};
+})()"""
+
+
+def capture_page(port, target, page):
+    responses, pending, bodies, dom = [], {}, {}, {}
+    with cdp_connection(port, target) as (send, receive):
+        until = time.monotonic() + 10
+        for method in ("Network.enable", "Page.enable"):
+            request = send(method, {})
+            packet = receive(until)
+            while packet.get("id") != request:
+                packet = receive(until)
+            if packet.get("error"):
+                raise OSError("DevTools could not enable page capture")
+        navigate = send("Page.navigate", {"url": page})
+        evaluate = None
+        while True:
+            try:
+                packet = receive(until)
+            except TimeoutError:
+                break
+            event, args = packet.get("method"), packet.get("params") or {}
+            request = packet.get("id")
+            if request == navigate and (packet.get("error") or packet.get("result", {}).get("errorText")):
+                raise CreatorError("PAGE_UNAVAILABLE", "专用浏览器无法打开创作者中心页面")
+            if event == "Page.loadEventFired" and evaluate is None:
+                evaluate = send("Runtime.evaluate", {"expression": VISIBLE_PAGE, "awaitPromise": True, "returnByValue": True})
+            elif event == "Network.responseReceived":
+                response = args.get("response") or {}
+                url = response.get("url", "")
+                kind = endpoint_kind(url)
+                if kind and args.get("type") in ("Fetch", "XHR") and len(responses) < 40:
+                    row = {"url": url, "kind": kind, "status": response.get("status"), "body": None}
+                    pending[args["requestId"]] = row
+                    responses.append(row)
+            elif event == "Network.loadingFinished" and args.get("requestId") in pending:
+                row = pending.pop(args["requestId"])
+                bodies[send("Network.getResponseBody", {"requestId": args["requestId"]})] = row
+            elif request in bodies:
+                result = packet.get("result") or {}
+                raw = result.get("body")
+                try:
+                    bodies[request]["body"] = json.loads(base64.b64decode(raw) if result.get("base64Encoded") else raw)
+                except (TypeError, ValueError):
+                    pass
+                del bodies[request]
+            elif evaluate is not None and request == evaluate:
+                dom = packet.get("result", {}).get("result", {}).get("value") or {}
+                until = min(until, time.monotonic() + 0.8)
+    return responses, dom
 
 
 def count(value):
@@ -133,13 +275,34 @@ def numeric_id(value):
     return value if value.isascii() and value.isdecimal() and len(value) <= 30 else ""
 
 
+def display_count(value):
+    match = re.fullmatch(r"([0-9]{1,18}(?:\.[0-9]{1,8})?)\s*([万亿]?)", str(value if value is not None else "").replace(",", ""))
+    if not match:
+        return None
+    n, unit = match.groups()
+    return int(float(n) * {"": 1, "万": 10_000, "亿": 100_000_000}[unit]) if unit else count(n)
+
+
+def good_bodies(responses, *kinds):
+    for row in responses:
+        body = row["body"]
+        if (row["kind"] in kinds and row["status"] == 200 and isinstance(body, dict)
+                and body.get("status_code") in (0, "0", None)):
+            yield body
+
+
 class CreatorData:
-    def __init__(self, profile):
+    def __init__(self, profile, browser_path=""):
         self.profile = Path(profile).resolve()
         self.lock = threading.RLock()
         self.process = None
         self.port = None
         self.http = build_opener(ProxyHandler({}))
+        self.report = {}
+        self.pages = {}
+        self.comment_capture = (0, [])
+        self.browser_path = browser_path
+        self.executable = None
 
     def _prepare_downloads(self):
         prefs = self.profile / "Default" / "Preferences"
@@ -176,7 +339,7 @@ class CreatorData:
                     return
                 except (OSError, ValueError):
                     self.port = None
-            exe = browser_executable()
+            exe = self.executable = browser_executable(self.browser_path)
             self.profile.mkdir(parents=True, exist_ok=True)
             active = self.profile / "DevToolsActivePort"
             if self.process is not None and self.process.poll() is None:
@@ -212,7 +375,7 @@ class CreatorData:
                 if self.process.poll() is not None:
                     break
                 time.sleep(0.1)
-            raise CreatorError("BROWSER_UNAVAILABLE", "无法打开工作台专用浏览器，请关闭该窗口后重试")
+            raise CreatorError("BROWSER_UNAVAILABLE", "专用浏览器未开启本机调试端口；若已开专用窗口，请关闭它后重试")
 
     def _focus_creator(self):
         tab = self._creator_tab()
@@ -220,6 +383,61 @@ class CreatorData:
             self._json("/json/activate/" + tab["id"], parse=False)
         else:
             self._json("/json/new?" + HOME, "PUT")
+
+    def ensure_browser(self):
+        with self.lock:
+            if self.port:
+                try:
+                    self._json("/json/version")
+                    return
+                except (OSError, ValueError):
+                    self.port = None
+            self.open()
+
+    def _read_page(self, url, label):
+        with self.lock:
+            if not self.port:
+                raise CreatorError("AUTH_REQUIRED", "未连接专用浏览器，请打开创作者中心并在专用窗口登录")
+            if not creator_page(url):
+                raise CreatorError("PAGE_UNAVAILABLE", "未识别到创作者中心的官方页面")
+            target_id = None
+            try:
+                browser = self._json("/json/version")["webSocketDebuggerUrl"]
+                target_id = cdp_call(self.port, browser, "Target.createTarget", {
+                    "url": "about:blank", "background": True,
+                })["targetId"]
+                target = next(t["webSocketDebuggerUrl"] for t in self._json("/json/list") if t["id"] == target_id)
+                responses, dom = capture_page(self.port, target, url)
+            except (OSError, ValueError, KeyError, StopIteration):
+                raise CreatorError("BROWSER_UNAVAILABLE", "CDP 连接失败，请检查工作台专用浏览器是否已打开") from None
+            finally:
+                if target_id:
+                    try:
+                        self._json("/json/close/" + target_id, parse=False)
+                    except (OSError, ValueError):
+                        pass
+            totals = {}
+            for row in responses:
+                counts = totals.setdefault(row["kind"], {"responses": 0, "json": 0, "http": []})
+                counts["responses"] += 1
+                counts["json"] += isinstance(row["body"], dict)
+                if row["status"] not in counts["http"]:
+                    counts["http"].append(row["status"])
+            final = urlsplit(dom.get("url", ""))
+            login = bool(dom.get("login") or
+                         (final.hostname and final.hostname.endswith(".douyin.com") and
+                          ("passport" in (final.hostname + final.path) or "/login" in final.path)))
+            self.report[label] = {"cdp": True, "page_loaded": bool(final.hostname), "login_wall": login,
+                                  "login_ui": bool(dom.get("loggedIn")), "endpoints": totals,
+                                  "visible_works": len(dom.get("work", []))}
+            if login:
+                raise CreatorError("AUTH_REQUIRED", "未登录，请在工作台专用浏览器窗口登录创作者中心")
+            if not creator_page(dom.get("url", "")) and not responses:
+                raise CreatorError("PAGE_UNAVAILABLE", f"{label}页面未加载，或未在时限内返回数据")
+            for link in dom.get("links", []):
+                if creator_page(link["url"]):
+                    self.pages.setdefault(link["kind"], link["url"])
+            return responses, dom
 
     def _fetch(self, path):
         with self.lock:
@@ -243,7 +461,7 @@ class CreatorData:
             except (OSError, ValueError, KeyError):
                 raise CreatorError("BROWSER_UNAVAILABLE", "无法读取创作者中心，请检查专用浏览器窗口") from None
         body = value.get("body")
-        if value.get("login") or value.get("status") in (401, 403):
+        if value.get("login") or value.get("status") == 401:
             raise CreatorError("AUTH_REQUIRED", "请在创作者中心登录后重新同步")
         if not isinstance(body, dict) or value.get("status") != 200:
             raise CreatorError("UNSUPPORTED", "创作者中心未返回可识别的数据")
@@ -255,21 +473,77 @@ class CreatorData:
         return body
 
     def account(self):
-        body = self._fetch(ACCOUNT)
-        user = body.get("user_info") or body.get("user")
-        if not isinstance(user, dict) or not (user.get("uid") or user.get("sec_uid") or user.get("open_id")):
-            raise CreatorError("AUTH_REQUIRED", "未读取到已登录账号，请在创作者中心检查登录")
-        return {"id": str(user.get("uid") or user.get("sec_uid") or user.get("open_id")),
-                "nickname": user.get("nickname") or user.get("name"), "signature": user.get("signature"),
-                "followers": count(user.get("follower_count")), "following": count(user.get("following_count")),
-                "likes": count(user.get("total_favorited")), "works": count(user.get("aweme_count"))}
+        with self.lock:
+            responses, dom = self._read_page(HOME, "账号首页")
+            account = next((a for b in good_bodies(responses, "user/info")
+                            if (a := self._parse_account(b)) is not None), None)
+            if account is None:
+                try:
+                    account = self._parse_account(self._fetch(ACCOUNT))
+                except CreatorError as exc:
+                    if exc.code == "BROWSER_UNAVAILABLE":
+                        raise
+            if account is None:
+                raise CreatorError("NO_ACCOUNT_DATA", "账号首页未读取到可识别的账号数据，请运行诊断")
+            if account["followers"] is None and "overview" in self.pages:
+                try:
+                    extra, overview = self._read_page(self.pages["overview"], "数据中心")
+                    for body in good_bodies(extra, "overview", "user/info"):
+                        data = body.get("data", body)
+                        if isinstance(data, dict) and count(data.get("follower_count")) is not None:
+                            account["followers"] = count(data["follower_count"])
+                            break
+                    if account["followers"] is None:
+                        account["followers"] = display_count(overview.get("followers"))
+                except CreatorError as exc:
+                    if exc.code == "AUTH_REQUIRED":
+                        raise
+            if account["followers"] is None:
+                account["followers"] = display_count(dom.get("followers"))
+            return account
+
+    @staticmethod
+    def _parse_account(body):
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        user = data.get("user_info") or data.get("user") or (data if "uid" in data else None)
+        if isinstance(user, dict) and (uid := user.get("uid") or user.get("sec_uid") or user.get("open_id")):
+            return {"id": str(uid), "nickname": user.get("nickname") or user.get("name"),
+                    "signature": user.get("signature"), "followers": count(user.get("follower_count")),
+                    "following": count(user.get("following_count")), "likes": count(user.get("total_favorited")),
+                    "works": count(user.get("aweme_count"))}
 
     def works(self):
-        body = self._fetch(WORKS + "?" + urlencode({"count": 20, "max_cursor": 0, "status": 0, "scene": 7,
-                                                     "device_platform": "webapp", "aid": 2906}))
+        with self.lock:
+            responses, dom = self._read_page(MANAGE, "作品管理")
+            captured = {}
+            empty = False
+            for body in good_bodies(responses, "work_list"):
+                try:
+                    rows = self._parse_works(body)
+                except CreatorError:
+                    continue
+                empty = empty or not rows
+                for row in rows:
+                    captured.setdefault(row["id"], row)
+                if len(captured) >= 20:
+                    break
+            if captured:
+                return list(captured.values())[:20]
+            visible = dom.get("work", [])
+            if visible:
+                for item in visible:
+                    item["statistics"] = {k: display_count(v) for k, v in item["statistics"].items()}
+                rows = self._parse_works({"items": visible})
+                return list({r["id"]: r for r in rows}.values())
+            if empty:
+                return []
+            raise CreatorError("NO_WORK_DATA", "作品管理页没有捕获到可识别的作品列表，请运行诊断")
+
+    @staticmethod
+    def _parse_works(body):
         data = body.get("data") if isinstance(body.get("data"), dict) else {}
         items = next((v for v in (data.get("work_list"), body.get("aweme_list"), data.get("aweme_list"),
-                                  body.get("items")) if isinstance(v, list)), None)
+                                  body.get("items"), body.get("work_list"), data.get("items")) if isinstance(v, list)), None)
         if items is None:
             raise CreatorError("UNSUPPORTED", "作品列表结构无法识别")
         result = []
@@ -293,8 +567,11 @@ class CreatorData:
         if not numeric_id(item) or not numeric_id(cursor):
             raise CreatorError("UNSUPPORTED", "评论参数不可用")
         try:
-            body = self._fetch(COMMENTS + "?" + urlencode({"aweme_id": item, "cursor": cursor,
-                                                            "count": 50, "aid": 2906}))
+            with self.lock:
+                body = self._captured_comments(item, cursor)
+                if body is None:
+                    body = self._fetch(COMMENTS + "?" + urlencode({"aweme_id": item, "cursor": cursor,
+                                                                   "count": 50, "aid": 2906}))
             data = body.get("data") if isinstance(body.get("data"), dict) else body
             comments = data.get("comments")
             if not isinstance(comments, list) or any(
@@ -311,3 +588,28 @@ class CreatorData:
                               if isinstance(c.get("user"), dict) else {}}
                              for c in comments[:50]], "total": count(data.get("total")),
                 "cursor": str(data.get("cursor") or "0"), "has_more": data.get("has_more") in (1, True, "1")}
+
+    def _captured_comments(self, item, cursor):
+        page = self.pages.get("comments")
+        captured_at, responses = self.comment_capture
+        if time.monotonic() - captured_at >= 60 or not captured_at:
+            if page is None:
+                try:
+                    tabs = self._json("/json/list")
+                except (OSError, ValueError):
+                    raise CreatorError("BROWSER_UNAVAILABLE", "CDP 连接失败，请检查专用浏览器窗口") from None
+                page = next((url for tab in tabs if tab.get("type") == "page"
+                             and creator_page(url := tab.get("url", ""))
+                             and re.search(r"(?:comment|interaction)", urlsplit(url).path, re.I)), None)
+            if not page:
+                return None
+            responses, _ = self._read_page(page, "评论管理")
+            self.comment_capture = (time.monotonic(), responses)
+        for row in responses:
+            params = parse_qs(urlsplit(row["url"]).query)
+            item_ids = params.get("aweme_id") or params.get("item_id") or params.get("video_id")
+            if item_ids == [item] and params.get("cursor", ["0"]) == [cursor]:
+                body = next(good_bodies([row], "comment/list"), None)
+                if body is not None:
+                    return body
+        return None
