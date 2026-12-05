@@ -1,0 +1,45 @@
+# 本机数据：评论、粉丝曲线、报告、DeepSeek 的 key。绝对不能进仓库
+data/
+
+# 万一数据库、key 文件被放到了 data/ 外面，也一样不收
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+secrets.json
+.env
+.env.*
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# 虚拟环境（项目只用标准库，本来不需要；防止有人顺手建了一个）
+.venv/
+venv/
+
+# 系统自己生成的文件（macOS / Windows）
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志
+*.log
+
+# 设计工具、AI 编程助手留在本机的配置和缓存
+.hallmark/
+.claude/
+
+# 编辑器的配置和临时文件
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 备份、临时文件
+*.bak
+*.orig
+*.tmp

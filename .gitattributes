@@ -1,0 +1,4 @@
+# Windows 启动脚本按原样保存（CRLF 换行），git 不改它的换行
+*.bat -text
+# macOS 启动脚本必须是 LF 换行
+*.command text eol=lf

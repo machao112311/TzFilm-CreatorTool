@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dash-token" content="__DASH_TOKEN__">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="本机跑的抖音创作者工作台：实时看板、评论回复、赛道雷达、对标分析、观众分析。">
+<title>抖音工作台</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<div class="bg" id="bg" aria-hidden="true"><div class="bg-in" id="bg-in"></div></div>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <div class="avatar-ring"><img id="me-avatar" class="me-avatar" src="/static/favicon.svg" width="36" height="36" alt="" hidden><span class="avatar-ph" id="me-avatar-ph">我</span></div>
+      <div class="brand-text">
+        <div id="me-name" class="me-name">抖音工作台</div>
+        <div id="me-sub" class="me-sub">连接中…</div>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="页面">
+      <div class="nav-group">每天</div>
+      <button type="button" data-tab="brief" class="active"><span>看板</span></button>
+      <button type="button" data-tab="comments"><span>评论</span><span class="badge" id="tab-badge-comments" hidden></span></button>
+      <div class="nav-group">找选题</div>
+      <button type="button" data-tab="radar"><span>赛道雷达</span></button>
+      <button type="button" data-tab="bench"><span>对标分析</span></button>
+      <button type="button" data-tab="pulse"><span>大盘风向</span></button>
+      <button type="button" data-tab="research"><span>选题库</span><span class="badge quiet" id="tab-badge-ideas" hidden></span></button>
+      <div class="nav-group">看自己</div>
+      <button type="button" data-tab="mine"><span>我的观众</span></button>
+      <button type="button" data-tab="overview"><span>账号数据</span></button>
+      <button type="button" data-tab="avatar"><span>AI 分身</span></button>
+    </nav>
+
+    <button type="button" class="jump" id="open-palette" title="快速跳转"><span>快速跳转</span><kbd id="palette-kbd">⌘K</kbd></button>
+
+    <button type="button" class="readout" id="rail-readout" title="看系统状态">
+      <span class="ro-row"><span>今天调抖音接口</span><b id="ro-calls">…</b></span>
+      <span class="ro-row"><span>抖音 CLI</span><b id="ro-cli">…</b></span>
+      <span class="ro-row"><span>看板已运行</span><b id="ro-up">…</b></span>
+    </button>
+    <p class="disclaimer">本工具为第三方工具，非抖音官方产品。</p>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="top-title">
+        <h1 id="page-title">看板</h1>
+        <div class="page-sub" id="page-sub"></div>
+      </div>
+      <div class="top-tools">
+        <span id="demo-chip" class="rec-chip demo" hidden>演示数据</span>
+        <span id="rec-chip" class="rec-chip" hidden>录屏模式</span>
+        <button type="button" id="live" class="live" title="自动刷新状态"><i class="live-dot"></i><b id="live-tag">LIVE</b><span id="live-text">连接中</span></button>
+        <button type="button" id="auth-pill" class="pill">…</button>
+        <button type="button" id="btn-refresh" class="icon-btn" title="立即刷新全部" aria-label="立即刷新全部">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg>
+        </button>
+        <button type="button" id="btn-rec" class="icon-btn" title="录屏模式（Shift + R）：给评论者的昵称和头像打码" aria-label="录屏模式" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="m15.5 10.5 5-2.5v8l-5-2.5"/></svg>
+        </button>
+        <button type="button" id="btn-notify" class="icon-btn" title="新评论提醒" aria-label="新评论提醒" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5l1.5-1.5Z"/><path d="M10 20.5h4"/></svg>
+        </button>
+        <button type="button" id="btn-settings" class="icon-btn" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="auth-banner" class="banner" hidden>
+      <span id="auth-banner-text">要先扫码登录</span>
+      <button type="button" class="btn primary sm" id="btn-login">扫码登录</button>
+    </div>
+
+    <main id="main" tabindex="-1">
+      <section id="view-brief" class="view active"><div id="brief-stage"></div><div id="brief-root"></div></section>
+      <section id="view-radar" class="view"><div id="an-radar"></div></section>
+      <section id="view-bench" class="view"><div id="an-bench"></div></section>
+      <section id="view-mine" class="view"><div id="an-mine"></div></section>
+      <section id="view-pulse" class="view"><div id="an-pulse"></div></section>
+
+      <!-- 账号数据：粉丝、作品、自己评论区的关心点、系统状态 -->
+      <section id="view-overview" class="view">
+        <div class="hero">
+          <div class="hero-top">
+            <div class="hero-num">
+              <div class="label">粉丝</div>
+              <div class="hero-value" id="kpi-followers">…</div>
+              <div class="hero-deltas" id="kpi-followers-sub"></div>
+            </div>
+            <div class="hero-ctl">
+              <div class="seg" id="fol-mode" role="group" aria-label="看什么">
+                <button type="button" data-m="line" class="on">走势</button><button type="button" data-m="daily">每日新增</button>
+              </div>
+              <div class="seg" id="fol-range" role="group" aria-label="时间范围">
+                <button type="button" data-r="1" class="on">24 小时</button><button type="button" data-r="7">7 天</button><button type="button" data-r="0">全部</button>
+              </div>
+            </div>
+          </div>
+          <div id="fol-chart" class="chart"></div>
+          <p class="note" id="fol-note"></p>
+        </div>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="label">获赞</div>
+            <div class="stat-value" id="kpi-likes">…</div>
+            <div class="stat-sub" id="kpi-likes-sub"></div>
+          </div>
+          <button type="button" class="stat stat-link" data-goto="new">
+            <div class="label">新评论</div>
+            <div class="stat-value" id="kpi-new">…</div>
+            <div class="stat-sub" id="kpi-new-sub">最近几条作品，自上次查看</div>
+          </button>
+          <button type="button" class="stat stat-link" data-goto="unreplied">
+            <div class="label">待回复提问</div>
+            <div class="stat-value" id="kpi-q">…</div>
+            <div class="stat-sub" id="kpi-q-sub">已去掉疑似批量评论</div>
+          </button>
+        </div>
+
+        <div class="grid-main">
+          <div class="panel" id="insights-panel">
+            <div class="panel-head">
+              <div>
+                <h2>自己评论区的关心点</h2>
+                <div class="note" id="ins-sum">把评论按主题分一分，看大家最在意什么</div>
+              </div>
+              <div class="head-ctl">
+                <div class="seg" id="ins-range" role="group" aria-label="时间范围">
+                  <button type="button" data-d="3">3 天</button><button type="button" data-d="7" class="on">7 天</button><button type="button" data-d="30">30 天</button><button type="button" data-d="0">全部</button>
+                </div>
+                <button type="button" class="btn ghost sm" id="ins-edit">调整关键词</button>
+              </div>
+            </div>
+            <div id="ins-list" class="ins-list"><div class="empty">正在统计…</div></div>
+            <p class="note" id="ins-note"></p>
+          </div>
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-head"><h2>待跟进</h2></div>
+              <div id="followups" class="list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>最近发出的回复</h2></div>
+              <div id="sent-list" class="list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>最近作品</h2>
+            <span class="note">抖音 CLI 拿不到自己作品的标题和播放数据，名字点一下就能改</span>
+          </div>
+          <div id="works-table" class="works-table"></div>
+        </div>
+
+        <div class="panel" id="sys-panel">
+          <div class="panel-head"><h2>系统状态</h2><span class="note" id="sys-note"></span></div>
+          <div class="sys-body">
+            <div>
+              <div id="sys-tiles" class="sys-tiles"></div>
+              <details class="errs" id="sys-errs"><summary>最近的错误 <span id="sys-errs-n"></span></summary><div id="sys-errs-list" class="list"></div></details>
+            </div>
+            <div id="poll-list" class="poll-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 评论 -->
+      <section id="view-comments" class="view">
+        <div class="split">
+          <aside class="works-nav" id="works-nav"></aside>
+          <div class="comments-pane">
+            <div class="c-top">
+              <div class="c-head" id="c-head"></div>
+              <div class="toolbar c-bar">
+                <div class="seg" id="c-filter" role="group" aria-label="筛选">
+                  <button type="button" data-f="all" class="on">全部</button>
+                  <button type="button" data-f="q">提问</button>
+                  <button type="button" data-f="unreplied">未回复</button>
+                  <button type="button" data-f="new">新的</button>
+                  <button type="button" data-f="follow">待跟进</button>
+                  <button type="button" data-f="fan">铁粉</button>
+                </div>
+                <span class="spacer"></span>
+                <select id="c-sort" aria-label="排序">
+                  <option value="new">最新在前</option>
+                  <option value="hot">最热在前</option>
+                </select>
+                <button type="button" class="btn ghost sm" id="c-more" aria-expanded="false" aria-controls="c-more-box">更多</button>
+              </div>
+              <div class="toolbar sub" id="c-more-box" hidden>
+                <div class="chips" id="c-topics" aria-label="按主题看"></div>
+                <span class="spacer"></span>
+                <label class="chk"><input type="checkbox" id="c-today"> 只看今天</label>
+                <label class="chk"><input type="checkbox" id="c-hide-emoji" checked> 隐藏纯表情</label>
+                <label class="chk"><input type="checkbox" id="c-hide-batch"> 隐藏疑似批量</label>
+                <button type="button" class="btn ghost sm" id="c-markseen">全部标为已读</button>
+                <button type="button" class="btn ghost sm" id="c-refresh">刷新这条</button>
+              </div>
+              <div id="c-ctx" class="ctx" hidden></div>
+              <div id="c-pending" class="pending" hidden>有新数据了，<button type="button" class="link" id="c-apply">刷新列表</button></div>
+            </div>
+            <div id="c-list" class="c-list"></div>
+            <div class="keys-hint" id="keys-hint"><button type="button" class="keys-open" id="keys-hint-open"><kbd>↑</kbd><kbd>↓</kbd> 切换评论 <kbd>R</kbd> 回复 <kbd>F</kbd> 跟进 <kbd>E</kbd> 全部已读 <kbd>?</kbd> 全部快捷键</button><button type="button" class="keys-x" id="keys-hint-x" aria-label="不再显示这条提示">×</button></div>
+          </div>
+          <aside class="c-side" id="c-side" aria-label="这条作品的评论概况"></aside>
+        </div>
+      </section>
+
+      <!-- 选题库：搜索、收藏、单条视频的评论区分析 -->
+      <section id="view-research" class="view">
+        <div class="panel first">
+          <form id="s-form" class="s-form">
+            <input id="s-q" name="q" placeholder="搜关键词，比如：AI 数字人" maxlength="50" autocomplete="off" required aria-label="搜索关键词">
+            <select id="s-kind" aria-label="类型">
+              <option value="video">视频</option><option value="all">综合</option>
+              <option value="image-text">图文</option><option value="users">用户</option>
+            </select>
+            <select id="s-sort" aria-label="排序">
+              <option value="1">最多点赞</option><option value="0">综合排序</option><option value="2">最新发布</option>
+            </select>
+            <select id="s-time" aria-label="时间">
+              <option value="0">不限时间</option><option value="1">1 天内</option>
+              <option value="7">7 天内</option><option value="180">半年内</option>
+            </select>
+            <button class="btn primary" type="submit">搜索</button>
+          </form>
+          <div class="hist" id="s-hist" hidden></div>
+          <p class="note" id="s-status">搜索会用你的抖音账号发起，可能进你的搜索记录。每次大约 5 秒。</p>
+        </div>
+
+        <div class="subtabs">
+          <div class="seg" id="r-tabs" role="group" aria-label="看什么">
+            <button type="button" data-v="results" class="on">搜索结果</button>
+            <button type="button" data-v="lib">选题库<span class="cnt" id="lib-n">0</span></button>
+            <button type="button" data-v="vc">评论区分析<span class="cnt" id="vc-n">0</span></button>
+          </div>
+          <span class="spacer"></span>
+          <button type="button" class="btn ghost sm" id="lib-export" hidden>导出 Markdown</button>
+        </div>
+
+        <div id="r-results">
+          <div id="s-results" class="results"><div class="empty big">搜一个关键词，看看别人怎么做的。<br>看中的点「收藏」放进选题库；点「分析评论区」看大家在关心什么。</div></div>
+          <div class="more"><button type="button" class="btn ghost" id="s-more" hidden>加载更多</button></div>
+        </div>
+        <div id="r-lib" hidden></div>
+        <div id="r-vc" hidden>
+          <form id="vc-form" class="s-form">
+            <input id="vc-input" name="link" placeholder="粘贴别人视频的抖音链接或视频 ID，比如 https://www.douyin.com/video/7000…" maxlength="2000" autocomplete="off" aria-label="抖音链接或视频 ID">
+            <button class="btn primary" type="submit">分析评论区</button>
+          </form>
+          <p class="note">点了才会去拉：每条视频拉最热的 300 条评论，大约 20 秒。结果存在本机，再打开不用重新拉。</p>
+          <div id="vc-list"></div>
+        </div>
+      </section>
+
+      <!-- AI 分身 -->
+      <section id="view-avatar" class="view">
+        <div class="grid-2">
+          <div class="panel first">
+            <div class="panel-head"><h2>场景</h2><button type="button" class="btn ghost sm" id="av-reload">重新获取</button></div>
+            <div id="av-scenes" class="scenes"></div>
+            <p class="note">开关场景、改人设都是写操作，看板这里只看不改。要改的话，在抖音 App 里改。</p>
+          </div>
+          <div class="panel first">
+            <div class="panel-head"><h2>音色</h2></div>
+            <div id="av-voice"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>人设</h2><span class="note" id="av-ts"></span></div>
+          <div id="av-profile" class="profile"></div>
+        </div>
+      </section>
+    </main>
+    <footer class="foot">
+      <p>本工具为第三方工具，非抖音官方产品。数据在你自己的电脑上。</p>
+      <span class="foot-links"><button type="button" class="link quiet" id="foot-about">关于</button><button type="button" class="link quiet" id="foot-sys">系统状态</button></span>
+    </footer>
+  </div>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true"><div id="modal-body"></div></div>
+</div>
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-card" role="dialog" aria-modal="true">
+    <button type="button" class="icon-btn drawer-close" id="drawer-close" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></svg>
+    </button>
+    <div id="drawer-body"></div>
+  </div>
+</div>
+<div id="palette" class="palette" hidden>
+  <div class="palette-card" role="dialog" aria-modal="true" aria-label="快速跳转">
+    <input id="palette-input" placeholder="跳到页面、作品，或者直接输入关键词去搜选题" autocomplete="off" spellcheck="false" aria-label="快速跳转">
+    <div id="palette-list" class="palette-list" role="listbox"></div>
+    <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>回车</kbd> 确定 <kbd>Esc</kbd> 关闭</div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/static/mask.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/analysis.js"></script>
+<script type="module" src="/static/motion.js"></script>
+</body>
+</html>
