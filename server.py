@@ -18,6 +18,15 @@ import sys
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print("Usage: python server.py [--open] [--demo] [--workbench-browser]")
+        print("  --open               Open the local dashboard in a browser")
+        print("  --demo               Use offline demo data (default port: 8791)")
+        print("  --workbench-browser  Use the dedicated Edge/Chrome profile")
+        print("Live port: 8790 (override with DY_DASH_PORT).")
+        sys.exit(0)
+    if sys.version_info < (3, 9):
+        sys.exit("machao-CreatorTool requires Python 3.9 or newer.")
 
 import base64
 import bisect
@@ -4672,6 +4681,8 @@ def main():
     try:
         srv = DashServer((HOST, PORT), Handler)
     except OSError:   # 两个看板几乎同时启动：上面的检查都过了，后到的这个占不上端口
+        if not port_in_use(PORT):
+            raise
         return already()
     if demo:
         for name in ("SIGTERM", "SIGHUP"):   # 被 kill、或者终端窗口被直接关掉时，也照 Ctrl+C 那样收场，好把临时文件夹删掉
