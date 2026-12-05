@@ -1,8 +1,9 @@
 @echo off
 chcp 65001 >nul
 setlocal
+title machao-CreatorTool
 if /i not "%~d0"=="D:" (
-  echo 请先将工作台放到 D:\Devin-work，再双击启动。
+  echo 请先将 machao-CreatorTool 放到 D:\Devin-work，再双击启动。
   goto fail
 )
 pushd "%~dp0" || goto fail

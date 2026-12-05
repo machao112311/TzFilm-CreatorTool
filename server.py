@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抖音自媒体工作台 · 本地服务（只监听本机 127.0.0.1）
+"""machao-CreatorTool · 本地服务（只监听本机 127.0.0.1）
 
 数据全部通过抖音开放平台发布的 CLI douyin-open-cli 获取（本工具是第三方工具，不是抖音的产品）。
 - 后台定时拉：登录状态、账号资料、粉丝数、作品列表、最近几条作品的评论、自己发过的回复、AI 分身状态
@@ -1626,7 +1626,7 @@ def api_ideas_export(_qs):
     rows = q("""SELECT i.*, t.text AS ttext, t.chars AS tchars FROM ideas i LEFT JOIN transcripts t ON t.vid=i.vid
                 ORDER BY i.ts DESC, i.id DESC""")
     day = lambda ts: time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "—"  # noqa: E731
-    out = [f"# 选题库（{time.strftime('%Y-%m-%d %H:%M')} 导出）", "", f"共 {len(rows)} 条，来自抖音工作台。", ""]
+    out = [f"# 选题库（{time.strftime('%Y-%m-%d %H:%M')} 导出）", "", f"共 {len(rows)} 条，来自 machao-CreatorTool。", ""]
     for n, r in enumerate(rows, 1):
         title = " ".join((r["title"] or "（没有标题）").split())
         out += [f"## {n}. {title}", ""]
@@ -4538,7 +4538,7 @@ CTYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=ut
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "DyDash/1.0"
+    server_version = "machao-CreatorTool/1.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # 安静一点
@@ -4690,7 +4690,7 @@ def main():
         if IS_WIN and not SYS.get("private_dir"):
             print("提醒：没能把 data 文件夹设成只有你自己能读。这台电脑要是还有别人用，把整个工作台文件夹放在你自己的用户文件夹里。")
         threading.Thread(target=poller, daemon=True).start()
-    log(f"抖音工作台{'（演示模式）' if demo else ''}已启动：{url}  （关掉这个窗口或按 Ctrl+C 就停了）")
+    log(f"machao-CreatorTool{'（演示模式）' if demo else ''} 已启动：{url}  （关掉这个窗口或按 Ctrl+C 就停了）")
     if want_open:
         threading.Timer(1.0, open_dashboard).start()
     try:

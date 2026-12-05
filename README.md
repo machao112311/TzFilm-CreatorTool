@@ -1,4 +1,4 @@
-# 抖音工作台
+# machao-CreatorTool
 
 跑在自己电脑上的抖音创作者工具：一块可以常开的实时看板，后面跟着回评论、找选题、看懂自己观众的一套页面。
 
@@ -10,7 +10,8 @@
 
 本工具为第三方开源工具，非抖音官方产品。
 
-- 仓库：https://github.com/TradingAi666/TzFilm-CreatorTool
+- 仓库：https://github.com/machao112311/TzFilm-CreatorTool
+- 上游项目：https://github.com/TradingAi666/TzFilm-CreatorTool
 - 许可证：AGPL-3.0（见文末「许可证」）
 
 ## Windows：启动工作台 v1
@@ -151,7 +152,7 @@ DeepSeek 调价后要改 `server.py` 里的 `AI_PRICES`；不认识的模型只�
 在仓库页面点「Code → Download ZIP」解压，或者：
 
 ```sh
-git clone https://github.com/TradingAi666/TzFilm-CreatorTool.git
+git clone https://github.com/machao112311/TzFilm-CreatorTool.git
 ```
 
 ### 3. 装抖音 CLI

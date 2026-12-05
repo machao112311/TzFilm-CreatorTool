@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 pushd "%~dp0"
-title 抖音工作台
+title machao-CreatorTool
 if /i not "%~d0"=="D:" (
   echo 请先将工作台放到 D:\Devin-work，再双击启动。
   pause
@@ -23,7 +23,7 @@ if not exist "%TEMP%\" (
   )
 )
 
-rem 双击启动「抖音工作台」，会自动打开浏览器 http://127.0.0.1:8790/ 。
+rem 双击启动 machao-CreatorTool，会自动打开浏览器 http://127.0.0.1:8790/ 。
 rem 这个黑窗口开着，看板就一直在后台刷新；关掉窗口或者按 Ctrl+C，看板就停了。
 rem 已经开着的时候再双击一次：不会开第二个，只会把浏览器再打开一次（server.py 启动时自己会查端口）。
 rem 想先看虚构的演示数据：在命令行里运行「启动看板.bat --demo」。

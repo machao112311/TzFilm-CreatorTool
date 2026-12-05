@@ -1,4 +1,4 @@
-/* 抖音工作台的全部样式。颜色只在下面这一个变量块里出现；动效只动 transform / opacity / filter / clip-path。 */
+/* machao-CreatorTool 的全部样式。颜色只在下面这一个变量块里出现；动效只动 transform / opacity / filter / clip-path。 */
 :root {
   color-scheme: dark;
   --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;

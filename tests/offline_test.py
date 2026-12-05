@@ -996,7 +996,7 @@ check(code == 200 and server.TOKEN in html and "__DASH_TOKEN__" not in html, "�
 check("script-src 'self'" in hdr.get("Content-Security-Policy", "") and hdr.get("X-Frame-Options") == "DENY", "带内容安全策略，不许被别的网页套框")
 # 网页里允许出现的外部地址只有这几种「点了才打开的链接」和输入框里的示例，没有任何会自动加载的东西
 LINKS_OK = ("https://www.iesdouyin.com/share/video/", "https://lf3-cdn-tos.draftstatic.com/", "https://www.douyin.com/video/", "https://creator.douyin.com/",
-            "https://v.douyin.com/", "https://platform.deepseek.com/", "https://github.com/TradingAi666/TzFilm-CreatorTool")
+            "https://v.douyin.com/", "https://platform.deepseek.com/", "https://github.com/machao112311/TzFilm-CreatorTool")
 check(all(u.startswith(LINKS_OK) for u in _re.findall(r"https?://[^\s'\"`)<]+", html)) and html.count('<link rel="stylesheet" href="/static/style.css">') == 1
       and html.count('<link rel="stylesheet"') == 1 and html.count("<script src=\"/static/") == 4 and html.count('<script type="module" src="/static/motion.js"></script>') == 1
       and html.count("<script") == 5 and "<script>" not in html and "<style" not in html and " style=" not in html.split("<body")[0],
@@ -1143,8 +1143,11 @@ check("/【\\s*待核实/.test(text)" in ajs, "回复草稿里还带着「【待
 check("const ORDER = ['页面', '评论', '动作', '动效', '作品'];" in ajs and "S.works.filter((w) => w.polled || w.label).forEach((w) => add('作品'" in ajs, "快速跳转：同一组排在一起；没名字也没拉过的作品不放进来")
 check("Claude" not in hjs + ajs + front["analysis.js"] + wjs + front["motion.js"] and "你常用的 AI 助手" in front["analysis.js"] and "工作台开着" not in ajs + wjs + front["analysis.js"],
       "文案对任何博主都成立：不提某一个具体的 AI 助手；「看板开着」只有这一种说法")
-check("function showAbout()" in ajs and "AGPL-3.0" in ajs and "https://github.com/TradingAi666/TzFilm-CreatorTool" in ajs and 'id="foot-about"' in hjs and "非抖音官方产品" in ajs,
+check("function showAbout()" in ajs and "AGPL-3.0" in ajs and "https://github.com/machao112311/TzFilm-CreatorTool" in ajs and 'id="foot-about"' in hjs and "非抖音官方产品" in ajs,
       "界面里有「关于」：第三方工具声明、AGPL-3.0、源码地址")
+check("<title>machao-CreatorTool</title>" in hjs and "· machao-CreatorTool" in ajs
+      and "关于 machao-CreatorTool" in ajs and server.Handler.server_version == "machao-CreatorTool/1.0",
+      "首页、标签页、关于和服务标识使用 machao-CreatorTool")
 check('id="demo-chip"' in hjs and "$('#demo-chip').hidden = !S.demo;" in ajs and 'html[data-demo="1"] a[href*="douyin.com"] { display: none; }' in cjs and "r.demo && r.message" in ajs,
       "演示模式：顶栏有「演示数据」标记，指向抖音的链接藏起来，回复的提示照实说没有真的发出去")
 check("https://www.douyin.com/video/7000…" in hjs and "https://www.douyin.com/video/7000…" in front["analysis.js"] and "HeyGen" not in ajs, "输入框里的示例链接、示例名字都是虚构的")

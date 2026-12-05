@@ -1,5 +1,5 @@
 'use strict';
-/* 抖音工作台前端：每 10 秒拉一次 /api/state，其余按需拉。没有任何外部依赖。 */
+/* machao-CreatorTool 前端：每 10 秒拉一次 /api/state，其余按需拉。没有任何外部依赖。 */
 
 const TOKEN = document.querySelector('meta[name="dash-token"]').content;
 const $ = (s, el = document) => el.querySelector(s);
@@ -306,12 +306,12 @@ function renderLive() {
 
 function renderHeader() {
   const me = S.me || {};
-  $('#me-name').textContent = me.nickname || '抖音工作台';
+  $('#me-name').textContent = me.nickname || 'machao-CreatorTool';
   const av = safeUrl(me.avatar), img = $('#me-avatar');
   if (av) { if (img.getAttribute('src') !== av) img.src = av; img.hidden = false; $('#me-avatar-ph').hidden = true; }
   else $('#me-avatar-ph').textContent = (me.nickname || '我').slice(0, 1);
   const fol = S.followers.current ?? me.followers;
-  $('#me-sub').textContent = fol != null ? '粉丝 ' + fmtWan(fol) + ' 抖音工作台' : '抖音工作台';
+  $('#me-sub').textContent = fol != null ? '粉丝 ' + fmtWan(fol) + ' machao-CreatorTool' : 'machao-CreatorTool';
   renderLive();
   $('#demo-chip').hidden = !S.demo;
   if (S.demo) document.documentElement.dataset.demo = '1'; else delete document.documentElement.dataset.demo;
@@ -1694,7 +1694,7 @@ renderNotifyBtn();
 
 function setDocTitle() {
   const n = S ? sumAuto('new') : 0;
-  document.title = (n ? `(${n}) ` : '') + (TITLES[TAB] || '') + ' · 抖音工作台';
+  document.title = (n ? `(${n}) ` : '') + (TITLES[TAB] || '') + ' · machao-CreatorTool';
 }
 function notifyNew() {
   const n = sumAuto('new'), qn = sumAuto('new_q');
@@ -1925,10 +1925,10 @@ window.DY = {
 };
 /* 关于：开源许可、第三方声明、源码地址 */
 function showAbout() {
-  showModal(`<h3>关于抖音工作台</h3>
+  showModal(`<h3>关于 machao-CreatorTool</h3>
     <p class="about">这是一个<b>第三方开源工具</b>，非抖音官方产品，和抖音不存在代理、合作、推荐、担保关系。数据通过你自己安装的抖音 CLI、用你自己的账号获取，只存在你这台电脑上，不收集、不上报。</p>
     <p class="about">许可证：<b>AGPL-3.0</b>。可以免费用、可以改；如果你把它分发出去，或者做成网站、服务给别人用，要按同一许可证公开你改过的完整源码。</p>
-    <p class="about">源码：<a href="https://github.com/TradingAi666/TzFilm-CreatorTool" target="_blank" rel="noopener noreferrer">https://github.com/TradingAi666/TzFilm-CreatorTool</a></p>
+    <p class="about">源码：<a href="https://github.com/machao112311/TzFilm-CreatorTool" target="_blank" rel="noopener noreferrer">machao-CreatorTool</a></p>
     <div class="modal-actions"><button type="button" class="btn primary" data-close>知道了</button></div>`);
 }
 $('#foot-about').addEventListener('click', showAbout);
