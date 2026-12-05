@@ -8,6 +8,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -35,6 +36,11 @@ def browser_executable():
         ("Microsoft/Edge/Application/msedge.exe", ("msedge.exe", "microsoft-edge")),
         ("Google/Chrome/Application/chrome.exe", ("chrome.exe", "google-chrome", "chromium")),
     ):
+        if sys.platform == "darwin":
+            name = "Microsoft Edge" if names[0] == "msedge.exe" else "Google Chrome"
+            path = Path("/Applications") / (name + ".app") / "Contents" / "MacOS" / name
+            if path.is_file():
+                return str(path)
         for root in roots:
             path = root / relative
             if path.is_file():

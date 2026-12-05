@@ -22,6 +22,14 @@ class AdapterTests(unittest.TestCase):
         self.creator = cd.CreatorData("unused")
         self.creator.port = 9222
 
+    def test_macos_standard_browser_bundles(self):
+        edge = Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
+        chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        with patch.object(cd.sys, "platform", "darwin"), patch.object(cd.shutil, "which", return_value=None):
+            for present, expected in (({edge, chrome}, edge), ({chrome}, chrome)):
+                with patch.object(Path, "is_file", lambda path: path in present):
+                    self.assertEqual(cd.browser_executable(), str(expected))
+
     def read(self, method, payload, status=200):
         tab = {"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/fake"}
         reply = {"result": {"value": {"status": status, "body": payload}}}
