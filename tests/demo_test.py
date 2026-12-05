@@ -253,12 +253,13 @@ vt, vt2 = server.api_videotext({"id": V1}), server.api_videotext({"id": ideas["i
 vcm = server.api_videocomments({"id": "2000000000000000019"})
 check(vt["chars"] > 200 and vt["cached"] and vt2["chars"] > 20 and vt2["cached"] is None and vt2["demo"] is True and len(vcm["comments"]) >= 10 and vcm["demo"] is True,
       "文字稿和「看评论」：不调接口，给预置的或者现编的")
+wf_draft = server.api_workflow_draft({"topic": "演示选题", "markdown": "演示草稿", "planned_on": "2030-01-01"})
 ARGS = {"/api/comments": {"item": works[0]["item_id"]}, "/api/search": {"kind": "video", "q": "口播"}, "/api/videotext": {"id": V1},
         "/api/videocomments": {"id": V1}, "/api/insights": {"days": "7", "topic": "钱和积分"}, "/api/analysis": {"id": V2, "set": "mine"},
         "/api/analysis/export": {"id": V1}, "/api/an/reports": {"kind": "radar"}, "/api/an/report": {"id": str(full["radar"]["id"])},
-        "/api/an/report/export": {"id": str(full["bench"]["id"])}}
+        "/api/an/report/export": {"id": str(full["bench"]["id"])}, "/api/workflow/export": {"id": str(wf_draft["id"])}}
 bad = [p for p, fn in server.GET_ROUTES.items() if isinstance(fn(ARGS.get(p, {})), tuple)]
-check(not bad and len(server.GET_ROUTES) == 19 and not TRIPS, "把 19 个读接口挨个调一遍：全都正常返回，一次 CLI、一次外部请求都没有")
+check(not bad and len(server.GET_ROUTES) == 21 and not TRIPS, "把 21 个读接口挨个调一遍：全都正常返回，一次 CLI、一次外部请求都没有")
 
 # ------------------------------------------------------------------ 3. 写操作
 print("3. 网页上的写操作：不会真的发出去，只改演示数据或者回一句「演示模式：……」")

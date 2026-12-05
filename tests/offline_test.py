@@ -995,13 +995,13 @@ code, hdr, html = http("/")
 check(code == 200 and server.TOKEN in html and "__DASH_TOKEN__" not in html, "首页注入了令牌")
 check("script-src 'self'" in hdr.get("Content-Security-Policy", "") and hdr.get("X-Frame-Options") == "DENY", "带内容安全策略，不许被别的网页套框")
 # 网页里允许出现的外部地址只有这几种「点了才打开的链接」和输入框里的示例，没有任何会自动加载的东西
-LINKS_OK = ("https://www.iesdouyin.com/share/video/", "https://lf3-cdn-tos.draftstatic.com/", "https://www.douyin.com/video/",
+LINKS_OK = ("https://www.iesdouyin.com/share/video/", "https://lf3-cdn-tos.draftstatic.com/", "https://www.douyin.com/video/", "https://creator.douyin.com/",
             "https://v.douyin.com/", "https://platform.deepseek.com/", "https://github.com/TradingAi666/TzFilm-CreatorTool")
 check(all(u.startswith(LINKS_OK) for u in _re.findall(r"https?://[^\s'\"`)<]+", html)) and html.count('<link rel="stylesheet" href="/static/style.css">') == 1
-      and html.count('<link rel="stylesheet"') == 1 and html.count("<script src=\"/static/") == 3 and html.count('<script type="module" src="/static/motion.js"></script>') == 1
-      and html.count("<script") == 4 and "<script>" not in html and "<style" not in html and " style=" not in html.split("<body")[0],
-      "首页只加载本机的 1 份样式和 4 个脚本（3 个普通脚本 + 1 个动效模块），出现的外部地址只有输入框里的示例链接")
-STATIC_FILES = ("app.js", "analysis.js", "mask.js", "motion.js", "world.js", "style.css")
+      and html.count('<link rel="stylesheet"') == 1 and html.count("<script src=\"/static/") == 4 and html.count('<script type="module" src="/static/motion.js"></script>') == 1
+      and html.count("<script") == 5 and "<script>" not in html and "<style" not in html and " style=" not in html.split("<body")[0],
+      "首页只加载本机的 1 份样式和 5 个脚本（4 个普通脚本 + 1 个动效模块），外部地址只是示例或手动链接")
+STATIC_FILES = ("app.js", "analysis.js", "workflow.js", "mask.js", "motion.js", "world.js", "style.css")
 for p in tuple("/static/" + n for n in STATIC_FILES) + ("/static/favicon.svg",):
     check(http(p)[0] == 200, f"{p} 能取到")
 for name in STATIC_FILES:
@@ -1042,13 +1042,13 @@ check("transition: all" not in front["style.css"] and "prefers-reduced-motion" i
 check(not _re.search(r"transition:[^;]*\b(width|height|top|left|right|bottom|margin|padding)\b", front["style.css"])
       and not _re.search(r"@keyframes[^}]*\{[^}]*\b(width|height|top|left|margin)\s*:", front["style.css"]),
       "动效只动 transform / opacity / filter / clip-path / 颜色，不动会引起重排的属性")
-# 信息架构：九个页面的顺序和名字，全站只有这一种叫法
+# 信息架构：页面的顺序和名字，全站只有这一种叫法
 NAV = [("brief", "看板"), ("comments", "评论"), ("radar", "赛道雷达"), ("bench", "对标分析"), ("pulse", "大盘风向"), ("research", "选题库"),
-       ("mine", "我的观众"), ("overview", "账号数据"), ("avatar", "AI 分身")]
+       ("mine", "我的观众"), ("overview", "账号数据"), ("avatar", "AI 分身"), ("workflow", "创作流程")]
 nav_html = front["index.html"][front["index.html"].index('<nav class="nav"'):front["index.html"].index("</nav>")]
-check(_re.findall(r'data-tab="(\w+)"[^>]*><span>([^<]+)</span>', nav_html) == NAV, "导航是这九个页面、这个顺序、这些名字")
-check(_re.findall(r'class="nav-group"[^>]*>([^<]+)<', nav_html) == ["每天", "找选题", "看自己"], "导航分三组：每天 / 找选题 / 看自己")
-check(all(f"{k}: '{v}'" in front["app.js"] for k, v in NAV) and "const TABS = ['brief', 'comments', 'radar', 'bench', 'pulse', 'research', 'mine', 'overview', 'avatar']" in front["app.js"],
+check(_re.findall(r'data-tab="(\w+)"[^>]*><span>([^<]+)</span>', nav_html) == NAV, "导航是这十个页面、这个顺序、这些名字")
+check(_re.findall(r'class="nav-group"[^>]*>([^<]+)<', nav_html) == ["每天", "找选题", "看自己", "创作"], "导航分四组：每天 / 找选题 / 看自己 / 创作")
+check(all(f"{k}: '{v}'" in front["app.js"] for k, v in NAV) and "const TABS = " + repr([k for k, _ in NAV]) in front["app.js"],
       "页面标题、数字键 1–9 的顺序和导航一致")
 check(not any(w in front["index.html"] + front["app.js"] + front["world.js"] + front["motion.js"] for w in ("今日简报", "注意力雷达", "我的账号", "选题研究", "左边栏"))
       and all(front["analysis.js"].count(w) == 1 for w in ("注意力雷达", "我的账号")) and "今日简报" not in front["analysis.js"]

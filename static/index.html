@@ -37,6 +37,8 @@
       <button type="button" data-tab="mine"><span>我的观众</span></button>
       <button type="button" data-tab="overview"><span>账号数据</span></button>
       <button type="button" data-tab="avatar"><span>AI 分身</span></button>
+      <div class="nav-group">创作</div>
+      <button type="button" data-tab="workflow"><span>创作流程</span></button>
     </nav>
 
     <button type="button" class="jump" id="open-palette" title="快速跳转"><span>快速跳转</span><kbd id="palette-kbd">⌘K</kbd></button>
@@ -79,6 +81,7 @@
       <span id="auth-banner-text">要先扫码登录</span>
       <button type="button" class="btn primary sm" id="btn-login">扫码登录</button>
     </div>
+    <p id="creator-note" class="note" hidden>创作者中心只读：本人作品、基础作品数据和粉丝数；评论读取为实验功能。全站搜索、对标评论和 AI 分身不可用；文字稿可选用抖音 CLI。回复和发布均请手动完成。</p>
 
     <main id="main" tabindex="-1">
       <section id="view-brief" class="view active"><div id="brief-stage"></div><div id="brief-root"></div></section>
@@ -283,6 +286,39 @@
           <div id="av-profile" class="profile"></div>
         </div>
       </section>
+      <section id="view-workflow" class="view">
+        <div class="panel">
+          <div class="panel-head"><h2>账号画像</h2><button type="submit" form="wf-profile" class="btn ghost sm">保存画像</button></div>
+          <form id="wf-profile">
+            <label>定位<input class="field" name="positioning" maxlength="500" placeholder="这个账号做什么？"></label>
+            <label>受众<input class="field" name="audience" maxlength="500" placeholder="你希望为谁创作？"></label>
+            <label>语气<input class="field" name="tone" maxlength="500" placeholder="你想用什么声音表达？"></label>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>选题与草稿</h2><button type="button" id="wf-new" class="btn ghost sm">新草稿</button></div>
+          <label>已保存的草稿<select id="wf-drafts"></select></label>
+          <form id="wf-draft">
+            <label>从选题库带入<select id="wf-ideas"></select></label>
+            <label>选题<input class="field" name="topic" required maxlength="200"></label>
+            <label>Markdown 草稿<textarea name="markdown" rows="8" maxlength="12000" placeholder="写下开头、正文和行动提示…"></textarea></label>
+            <label>计划发布日期（可选）<input class="field" name="planned_on" type="date"></label>
+            <fieldset><legend>手动发布检查</legend><div id="wf-checks"></div></fieldset>
+            <div class="wf-actions">
+              <button type="submit" class="btn primary sm">保存草稿和排期</button>
+              <button type="button" id="wf-export" class="btn ghost sm" disabled>导出 Markdown</button>
+              <button type="button" id="wf-remove" class="btn ghost sm" disabled>删除草稿</button>
+              <a href="https://creator.douyin.com/" target="_blank" rel="noopener noreferrer">前往创作者中心手动发布</a>
+            </div>
+            <p class="note">排期和导出都只写入本机，不会发布到抖音。</p>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>内容日历</h2></div>
+          <ul id="wf-calendar"></ul>
+        </div>
+        <p id="wf-status" class="note" role="status"></p>
+      </section>
     </main>
     <footer class="foot">
       <p>本工具为第三方工具，非抖音官方产品。数据在你自己的电脑上。</p>
@@ -313,6 +349,7 @@
 <script src="/static/mask.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/analysis.js"></script>
+<script src="/static/workflow.js"></script>
 <script type="module" src="/static/motion.js"></script>
 </body>
 </html>

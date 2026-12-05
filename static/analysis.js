@@ -596,7 +596,7 @@ const AN = (() => {
       <div class="set-sec"><h4>录屏模式</h4><p class="note" style="margin-top:0">开了以后，评论者的昵称和头像会打码，系统错误、key 的末 4 位等不适合上镜的会藏起来。快捷键 Shift + R。</p>
         <div class="set-row"><label class="chk" style="min-width:0"><input type="checkbox" id="set-rec" ${rec ? 'checked' : ''}> 打开录屏模式</label>
           <label for="set-zoom" style="min-width:0;margin-left:16px">录屏时整体放大</label><select id="set-zoom">${['1', '1.1', '1.25', '1.33'].map((z) => `<option value="${z}" ${store.get('dy_rec_zoom', '1') === z ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('')}</select></div></div>
-      <p class="note">本工具为第三方工具，非抖音官方产品。数据通过你自己装的抖音开放 CLI、用你自己的账号获取；不收集、不上报任何使用数据。<button type="button" class="link" id="set-setup">重新看一遍首次配置</button></p>
+      <p class="note">本工具为第三方工具，非抖音官方产品。使用你自己的创作者中心账号；不收集、不上报任何使用数据。<button type="button" class="link" id="set-setup">重新看一遍首次配置</button></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" id="set-save">保存</button></div>`, { wide: true });
     $('#set-setup').onclick = () => setup(true);
     $$('#modal .rec-veil').forEach((el) => { const show = () => el.classList.add('shown'); el.addEventListener('focus', show); el.addEventListener('pointerdown', show); });   // 录屏模式下这两栏先虚化，点一下（或 Tab 到）才显示
@@ -628,6 +628,10 @@ const AN = (() => {
 
   /* ---------- 首次运行引导：装 CLI → 扫码登录 → 填 key（可跳过）→ 写定位（可跳过） ---------- */
   async function setup(force) {
+    if (S?.creator && !S.demo) {
+      if (force) startLogin();
+      return;
+    }
     let r;
     try { r = await api('/api/setup'); } catch (_) { return; }
     ST.setup = r;

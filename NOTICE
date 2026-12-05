@@ -1,0 +1,4 @@
+Douyin Creator Workbench is based on TzFilm-CreatorTool (AGPL-3.0; see LICENSE).
+Its creator workflow was inspired by Easel (Apache License 2.0),
+https://github.com/ZJU-REAL/Easel. The workbench implements that workflow
+independently and does not bundle Easel code.
